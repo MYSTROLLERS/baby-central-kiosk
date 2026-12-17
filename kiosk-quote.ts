@@ -49,6 +49,8 @@ const LS_CLIENT_SECRET = env("LIGHTSPEED_CLIENT_SECRET");
 const LS_ACCOUNT_ID = env("LIGHTSPEED_ACCOUNT_ID");
 const LS_SHOP_ID = env("LIGHTSPEED_SHOP_ID");
 const LS_EMPLOYEE_ID = env("LIGHTSPEED_EMPLOYEE_ID");
+const LS_REGISTER_ID = env("LIGHTSPEED_REGISTER_ID");
+const LS_TAX_CATEGORY_ID = env("LIGHTSPEED_TAX_CATEGORY_ID");
 // Safe defaults (Dec 17, 2026): redirect URI is this function's known URL;
 // allowed origins are the planned kiosk hosting. Env secrets still override.
 const LS_REDIRECT_URI = env("LIGHTSPEED_REDIRECT_URI") ||
@@ -164,7 +166,15 @@ async function accountId(): Promise<string> {
   cachedAccountId = String(acct.accountID);
   return cachedAccountId;
 }
-async function ls(path: string, init: RequestInit = {}): Promise<any> {
+// Stage-tagged Lightspeed errors: logs name the exact stage + Lightspeed
+// status/message (never tokens/secrets); customers still see GENERIC.
+class LsError extends Error {
+  stage: string; status: number; lsMessage: string;
+  constructor(stage: string, status: number, lsMessage: string) {
+    super(GENERIC); this.stage = stage; this.status = status; this.lsMessage = lsMessage;
+  }
+}
+async function ls(path: string, init: RequestInit = {}, stage = path.split("?")[0]): Promise<any> {
   const token = await lsToken();
   const acct = await accountId();
   const r = await fetch(`${LS_API}/Account/${acct}/${path}`, {
@@ -172,7 +182,12 @@ async function ls(path: string, init: RequestInit = {}): Promise<any> {
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
   });
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) { console.error("Lightspeed", path, r.status, JSON.stringify(body).slice(0, 500)); throw new Error(GENERIC); }
+  if (!r.ok) {
+    const msg = clean(body?.message ?? body?.error ?? JSON.stringify(body), 300);
+    console.error("kiosk-quote lightspeed stage=" + stage, "path=" + path.split("?")[0],
+      "status=" + r.status, "message=" + msg);
+    throw new LsError(stage, r.status, msg);
+  }
   return body;
 }
 const notArchived = (x: any) => x && x.archived !== true && x.archived !== "true";
@@ -191,6 +206,77 @@ async function employeeId(): Promise<string> {
   if (!emp?.employeeID) throw new Error(GENERIC);
   cachedEmployeeId = String(emp.employeeID);
   return cachedEmployeeId;
+}
+// Sale create REQUIRES registerID (live 400 Dec 17 2026: "registerID must
+// be set for Create"; Sale docs list registerID + employeeID, Quote has
+// no registerID field — quoteID/issueDate/notes/archived/employeeID/
+// saleID only, so Quote payload stays unchanged). Discover from
+// GET Register.json: registers carry registerID/name/shopID/open/archived.
+// Pick this shop's register, prefer open, lowest ID for determinism.
+// Env LIGHTSPEED_REGISTER_ID overrides. Cache: memory + a metadata row in
+// kiosk_oauth_tokens (provider 'lightspeed-register', same transient-row
+// pattern as state/discount tokens; no schema change). If Lightspeed
+// rejects the register, cache is cleared and discovery retries once.
+let cachedRegisterId = LS_REGISTER_ID;
+let cachedTaxCategoryId = LS_TAX_CATEGORY_ID;
+const isTrue = (v: any) => v === true || v === "true";
+async function taxCategoryId(): Promise<string> {
+  if (cachedTaxCategoryId) return cachedTaxCategoryId;
+  try {
+    const sid = await shopId();
+    const d = await ls(`Shop/${sid}.json`, {}, "shop-tax-category");
+    const tc = d.Shop?.taxCategoryID;
+    if (tc && String(tc) !== "0") cachedTaxCategoryId = String(tc);
+  } catch { /* tax category optional; register/shop/employee are the gates */ }
+  return cachedTaxCategoryId;
+}
+async function registerId(forceRediscover = false): Promise<string> {
+  if (LS_REGISTER_ID) return LS_REGISTER_ID;
+  if (cachedRegisterId && !forceRediscover) return cachedRegisterId;
+  const sid = await shopId();
+  if (!forceRediscover) {
+    const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
+      .eq("provider", "lightspeed-register").maybeSingle();
+    logDbError("register-cache-lookup", error);
+    try {
+      const meta = JSON.parse(data?.access_token || "{}");
+      if (meta.registerID && String(meta.shopID) === sid) {
+        cachedRegisterId = String(meta.registerID);
+        return cachedRegisterId;
+      }
+    } catch { /* stale/garbled cache row: rediscover below */ }
+  }
+  let registers: any[] = [], url = "Register.json?limit=100";
+  for (let page = 0; page < 5 && url; page++) {
+    const d = await ls(url, {}, "register-discover");
+    registers = registers.concat(asArray(d.Register));
+    url = d["@attributes"]?.next ? d["@attributes"].next.replace(/^.*\/Account\/[^/]+\//, "") : "";
+  }
+  const mine = registers.filter((r) => String(r.shopID) === sid && notArchived(r) && r.registerID)
+    .sort((a, b) => Number(a.registerID) - Number(b.registerID));
+  const reg = mine.find((r) => isTrue(r.open)) ?? mine[0];
+  if (!reg) {
+    console.error("kiosk-quote lightspeed stage=register-discover shopID=" + sid,
+      "registersSeen=" + registers.length, "inShop=" + mine.length);
+    throw new LsError("register-discover", 0, `no register found for shop ${sid}`);
+  }
+  cachedRegisterId = String(reg.registerID);
+  console.log("kiosk-quote register discovered", "registerID=" + cachedRegisterId,
+    "name=" + clean(reg.name, 60), "shopID=" + sid, "open=" + isTrue(reg.open));
+  const { error: saveErr } = await db.from("kiosk_oauth_tokens").upsert({
+    provider: "lightspeed-register",
+    access_token: JSON.stringify({ registerID: cachedRegisterId, shopID: sid, name: clean(reg.name, 80) }),
+    expires_at: new Date(Date.now() + 365 * 24 * 3600_000).toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  logDbError("register-cache-save", saveErr);
+  return cachedRegisterId;
+}
+async function clearRegisterCache() {
+  if (LS_REGISTER_ID) return; // env override is Mike's word; never second-guess
+  cachedRegisterId = "";
+  const { error } = await db.from("kiosk_oauth_tokens").delete().eq("provider", "lightspeed-register");
+  logDbError("register-cache-clear", error);
 }
 
 // ---------- customer find/create by phone ----------
@@ -396,9 +482,12 @@ async function createDiscountRecord(name: string, fields: Record<string, unknown
 async function createUncompletedSale(customerID: string, lines: any[],
     discount: Discount | null = null): Promise<{ saleID: string; discountApplied: number }> {
   const payload: any = {
-    customerID, shopID: await shopId(), employeeID: await employeeId(), completed: false,
+    customerID, shopID: await shopId(), employeeID: await employeeId(),
+    registerID: await registerId(), completed: false,
     SaleLines: { SaleLine: lines },
   };
+  const taxCat = await taxCategoryId();
+  if (taxCat) payload.taxCategoryID = taxCat;
   let expected = 0;
   if (discount) {
     const stamp = new Date().toISOString().slice(0, 10);
@@ -428,7 +517,19 @@ async function createUncompletedSale(customerID: string, lines: any[],
     }
   }
   for (const l of lines) delete l._unitPrice;
-  const d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) });
+  let d: any;
+  try {
+    d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) }, "sale-create");
+  } catch (e) {
+    // Stale/archived cached register: clear, rediscover, retry exactly once.
+    if (e instanceof LsError && /register/i.test(e.lsMessage) && !LS_REGISTER_ID) {
+      console.error("kiosk-quote stage=sale-create register rejected, rediscovering",
+        "registerID=" + payload.registerID, "message=" + e.lsMessage);
+      await clearRegisterCache();
+      payload.registerID = await registerId(true);
+      d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) }, "sale-create-retry");
+    } else throw e;
+  }
   const saleID = String(d.Sale.saleID);
   let discountApplied = parseFloat(d.Sale.calcDiscount ?? "0") || 0;
   if (discount && Math.abs(discountApplied - expected) > 0.02) {
@@ -506,7 +607,7 @@ async function createQuote(req: Request, b: any, ip: string) {
   const q = await ls("Quote.json", {
     method: "POST",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes, issueDate: new Date().toISOString() }),
-  });
+  }, "quote-create");
   const quoteNumber = String(q.Quote.quoteID);
 
   const quoteRow: any = {
@@ -616,7 +717,7 @@ async function updateQuote(req: Request, b: any, ip: string) {
   await ls(`Quote/${qnum}.json`, {
     method: "PUT",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes }),
-  });
+  }, "quote-update");
   const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes };
   if (discount) { upd.discount_type = discount.type; upd.discount_value = discount.value;
     upd.discount_amount = discountApplied; }
@@ -728,9 +829,13 @@ Deno.serve(async (req) => {
           const emp = emps.find(notArchived) ?? emps[0];
           if (shop?.shopID) cachedShopId = cachedShopId || String(shop.shopID);
           if (emp?.employeeID) cachedEmployeeId = cachedEmployeeId || String(emp.employeeID);
+          let regLine = "";
+          try { regLine = `\nRegister used for quotes: ID ${await registerId()}`; }
+          catch { regLine = "\nRegister: not found yet — check in test quote."; }
           found = `\nAccount ID: ${acct}` +
             `\nShop: ${shop?.name ?? "?"} (ID ${shop?.shopID ?? "?"})` +
             `\nEmployee used for quotes: ${[emp?.firstName, emp?.lastName].filter(Boolean).join(" ") || "?"} (ID ${emp?.employeeID ?? "?"})` +
+            regLine +
             `\nPlease screenshot this page for Muse to confirm.`;
         } catch { found = "\nConnected, but shop/employee lookup needs checking in the test quote."; }
         return new Response("Lightspeed is connected. You can close this page." + found,
@@ -741,7 +846,8 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
       case "health": return json(req, { ok: true, lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET),
-        dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY) });
+        dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
+        registerSource: LS_REGISTER_ID ? "env" : cachedRegisterId ? "discovered" : "auto-discover" });
       case "registry-search": {
         const code = clean(b.code, 20);
         if (code) {
