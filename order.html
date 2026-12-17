@@ -45,6 +45,17 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 .taxnote{color:#678;font-size:17px;margin-top:6px}
 .done{text-align:center}.ordno{font-size:52px;font-weight:900;color:#e7548c;margin:22px 0}
 .reghit{display:block;width:100%;text-align:left;background:#eefaf3;border:3px solid #a9dcc0;border-radius:18px;padding:20px;font-size:24px;font-weight:800;cursor:pointer;margin-top:14px}
+.overlay{display:none;position:fixed;inset:0;background:rgba(20,40,60,.55);z-index:20;padding:24px;overflow:auto}
+.overlay.on{display:block}
+.picker{max-width:900px;margin:4vh auto;background:#fff;border-radius:26px;padding:30px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
+.picker h2{font-size:32px;margin-bottom:6px}.picker .sub{font-size:21px;color:#567;margin-bottom:18px}
+.vopts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.vopt{border:4px solid #d7e6f2;background:#fff;border-radius:20px;padding:16px;text-align:left;cursor:pointer;font-size:20px;font-weight:700;line-height:1.35}
+.vopt img{width:100%;height:170px;object-fit:contain;background:#fafafa;border-radius:12px;margin-bottom:10px}
+.vopt.sel{border-color:#e7548c;background:#fff5f9}
+.vopt .vp{display:block;font-size:23px;font-weight:900;margin-top:6px}
+.vopt .vs{display:block;font-size:16px;color:#a60;font-weight:700;margin-top:4px}
+.card{cursor:pointer}
 @media(orientation:portrait){main.shop{grid-template-columns:1fr}aside.cart{position:static;order:-1}}
 @media(min-width:1100px){.choices{grid-template-columns:1fr 1fr 1fr;max-width:1500px}.choice .t{font-size:34px}}
 </style></head><body>
@@ -103,7 +114,7 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <label>Your name</label><input id="cname" type="text" autocomplete="off">
 <label>Cell phone number</label><input id="cphone" type="tel" inputmode="tel">
 <label>Email (optional)</label><input id="cemail" type="email">
-<label>Note for us (optional, example: color)</label><input id="cnote" type="text">
+<label>Note for us (optional)</label><input id="cnote" type="text">
 <label class="check"><input id="want-email" type="checkbox"> Email me my quote</label>
 <label class="check"><input id="want-text" type="checkbox"> Text me my quote</label>
 <div class="consent">By checking Text me, you agree Baby Central may text this quote to your cell phone. Message rates may apply. Reply STOP to opt out.</div>
@@ -117,6 +128,14 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <button class="big" onclick="resetAll()">Done</button>
 </div></section>
 
+<div class="overlay" id="overlay"><div class="picker">
+<button class="back" onclick="closePicker()">&larr; Back</button>
+<h2 id="picktitle"></h2><p class="sub" id="picksub">Choose one, then tap Add to Order.</p>
+<div class="vopts" id="vopts"></div>
+<div id="pickerr"></div>
+<button class="big" id="pickadd" disabled onclick="confirmPick()">Add to Order</button>
+</div></div>
+
 <script>
 const CFG=window.KIOSK_CONFIG||{};
 let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
@@ -124,7 +143,7 @@ const $=id=>document.getElementById(id);
 const money=n=>'$'+Number(n||0).toFixed(2);
 const priceNum=p=>parseFloat(String(p||'').replace(/[^0-9.]/g,''))||0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const keyOf=p=>p.url||('item:'+p.itemID);
+const keyOf=p=>p.cartKey||((p.url||('item:'+p.itemID))+(p.variantId?'#variant='+p.variantId:''));
 async function api(action,body){
   if(!CFG.apiBase) throw new Error('Ordering is not connected yet. Please ask us at the counter.');
   const r=await fetch(CFG.apiBase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})});
@@ -135,7 +154,7 @@ async function api(action,body){
 function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remove('on'));$('v-'+v).classList.add('on');window.scrollTo(0,0);armIdle()}
 function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
-function resetAll(){cart={};mode='shop';registry=null;quote=null;$('search').value='';
+function resetAll(){closePicker();cart={};mode='shop';registry=null;quote=null;$('search').value='';
   ['cname','cphone','cemail','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
   $('want-email').checked=$('want-text').checked=false;
   $('regbanner').style.display=$('quotebanner').style.display='none';
@@ -161,12 +180,12 @@ function render(){
   $('grid').innerHTML=shown.map(p=>{
     const k=keyOf(p),inCart=cart[k]?.qty||0;
     const bought=mode==='registry'&&p.purchased;
-    return `<div class="card"><img src="${esc(p.image_url||p.image||'')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    return `<div class="card" onclick="addItem('${esc(k)}')"><img src="${esc(p.image_url||p.image||'')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
     <div class="b">${esc(p.brand||'')}</div><div class="n">${esc(p.name)}</div>
     <div class="p">${esc(p.price||money(p.priceNum))}</div>
     ${p.stock===0?'<div class="stock">May need to be ordered — ask us</div>':''}
     ${bought?`<div class="purchased">&#10003; Purchased${p.by?' by '+esc(p.by):''}</div>`
-      :`<button class="add" onclick="addItem('${esc(k)}')">${mode==='registry'?'Buy This Gift':'Add to Order'}${inCart?' ('+inCart+' in order)':''}</button>`}
+      :`<button class="add" onclick="addItem('${esc(k)}')">${mode==='registry'?'Buy This Gift':'Choose / Add'}${inCart?' ('+inCart+' in order)':''}</button>`}
     </div>`}).join('')||'<div class="empty">No items found. Try another search, or ask us at the counter.</div>';
   $('more').innerHTML=list.length>60?`<p class="taxnote" style="margin-top:16px;font-size:20px">Showing first 60 of ${list.length}. Search to narrow it down.</p>`:'';
   const lines=Object.values(cart);
@@ -181,9 +200,50 @@ function findProduct(k){
   if(quote){const p=quote.items.find(x=>keyOf(x)===k);if(p)return p}
   return PRODUCTS.find(x=>keyOf(x)===k);
 }
-function addItem(k){const p=findProduct(k);if(!p)return;
-  if(!cart[k])cart[k]={...p,priceNum:priceNum(p.price??p.priceNum),qty:0};
-  cart[k].qty++;render()}
+let pickProduct=null,pickVariant=null;
+function addToCart(p,variant){
+  const line={...p,
+    name:variant?p.name+' — '+variant.label:p.name,
+    variant:variant?variant.label:undefined,variantId:variant?variant.variantId:undefined,
+    sku:variant?variant.sku:p.sku,ean:variant?variant.ean:p.ean,upc:variant?variant.ean:p.upc,
+    image_url:variant&&variant.image_url?variant.image_url:p.image_url,
+    priceNum:variant?variant.priceNum:priceNum(p.price??p.priceNum),qty:0};
+  line.cartKey=keyOf(line);
+  if(!cart[line.cartKey])cart[line.cartKey]=line;
+  cart[line.cartKey].qty++;render();
+}
+async function addItem(k){const p=findProduct(k);if(!p)return;
+  // Quote lines already are exact Lightspeed items; registry/shop items
+  // with a product page may have color/size variations — always check.
+  if(p.itemID||!p.url||p.url.startsWith('registry:')||p.url.startsWith('item:')){addToCart(p,null);return}
+  pickProduct=p;pickVariant=null;
+  $('picktitle').textContent=p.name;
+  $('picksub').textContent='Loading choices…';
+  $('vopts').innerHTML='';$('pickerr').innerHTML='';
+  $('pickadd').disabled=true;$('pickadd').textContent=mode==='registry'?'Buy This Gift':'Add to Order';
+  $('overlay').classList.add('on');armIdle();
+  try{
+    const d=await api('product-variants',{url:p.url});
+    const vs=d.variants||[];
+    if(!vs.length){closePicker();addToCart(p,null);return}
+    if(vs.length===1){closePicker();addToCart(p,vs[0]);return}
+    $('picksub').textContent='Choose your color / size, then tap Add to Order.';
+    $('vopts').innerHTML=vs.map((v,i)=>`<button class="vopt" id="vopt-${i}" onclick="selectVariant(${i})">
+      ${v.image_url?`<img src="${esc(v.image_url)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}
+      ${esc(v.label)}<span class="vp">${money(v.priceNum)}</span>
+      ${v.inStock?'':'<span class="vs">May need to be ordered — ask us</span>'}</button>`).join('');
+    window._pickVariants=vs;
+  }catch(e){
+    $('picksub').textContent='';
+    $('pickerr').innerHTML=`<div class="err">${esc(e.message)}<br><br>
+      <button class="add" onclick="closePicker();addToCart(pickProduct,null)">Add without choosing — we will confirm at the counter</button></div>`;
+  }
+}
+function selectVariant(i){pickVariant=window._pickVariants[i];
+  document.querySelectorAll('.vopt').forEach((e,j)=>e.classList.toggle('sel',j===i));
+  $('pickadd').disabled=false;$('pickadd').textContent=(mode==='registry'?'Buy This Gift':'Add to Order')+' — '+pickVariant.label;armIdle()}
+function confirmPick(){if(!pickProduct||!pickVariant)return;const p=pickProduct,v=pickVariant;closePicker();addToCart(p,v)}
+function closePicker(){$('overlay').classList.remove('on');pickProduct=null;pickVariant=null;armIdle()}
 function chg(k,d){if(!cart[k])return;cart[k].qty+=d;if(cart[k].qty<=0)delete cart[k];render()}
 function startShop(){mode='shop';registry=null;quote=null;cart={};
   $('regbanner').style.display=$('quotebanner').style.display='none';render();show('shop')}
@@ -237,7 +297,8 @@ async function submitOrder(){
   if(!name||phone.replace(/\D/g,'').length<10){$('checkouterr').innerHTML='<div class="err">Please enter your name and cell phone number.</div>';return}
   if(wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('checkouterr').innerHTML='<div class="err">Please enter your email, or uncheck Email me my quote.</div>';return}
   const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
-    itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty}));
+    itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty,
+    variant:l.variant,variantId:l.variantId,sku:l.sku,ean:l.ean,upc:l.upc}));
   $('send').disabled=true;$('send').textContent='Sending…';
   try{
     const action=mode==='quote'?'update-quote':'create-quote';

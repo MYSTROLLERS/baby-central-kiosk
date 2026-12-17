@@ -179,27 +179,76 @@ async function findOrCreateCustomer(name: string, phone: string, email: string):
   return String(created.Customer.customerID);
 }
 
-// ---------- item mapping: feed url/sku/upc -> Retail itemID ----------
+// ---------- item mapping: variant sku/ean -> Retail itemID ----------
+// Variation chosen on kiosk carries its own sku/ean. NEVER map by bare
+// product URL when a variation was chosen: every color shares that URL.
 async function resolveItemID(item: any): Promise<string | null> {
   if (item.itemID) return String(item.itemID);
   const url = clean(item.url, 500);
-  if (url) {
-    const { data } = await db.from("kiosk_item_map").select("item_id").eq("product_url", url).maybeSingle();
+  const variantId = clean(item.variantId, 40);
+  const cacheKey = url ? (variantId ? `${url}#variant=${variantId}` : url) : "";
+  const codes = [item.ean, item.upc, item.sku].map((c) => clean(c, 80)).filter(Boolean);
+  if (cacheKey) {
+    const { data } = await db.from("kiosk_item_map").select("item_id").eq("product_url", cacheKey).maybeSingle();
     if (data?.item_id) return String(data.item_id);
   }
-  // Live lookup by SKU/UPC/EAN (itemCode matches UPC/EAN/itemID in R-Series),
-  // then cache. Nightly map refresh (README) should make this rare.
-  for (const code of [item.sku, item.upc, item.ean].filter(Boolean)) {
-    const d = await ls(`Item.json?customSku=${encodeURIComponent(code)}&limit=5`).catch(() => null);
-    const hit = asArray(d?.Item)[0];
+  // Live lookup: itemCode matches UPC/EAN in R-Series; customSku matches SKU.
+  const queries: string[] = [];
+  for (const code of codes) {
+    queries.push(`Item.json?itemCode=${encodeURIComponent(code)}&limit=5`);
+    queries.push(`Item.json?customSku=${encodeURIComponent(code)}&limit=5`);
+  }
+  for (const q of queries) {
+    const d = await ls(q).catch(() => null);
+    const hit = asArray(d?.Item).find((x: any) =>
+      codes.includes(clean(x.upc, 80)) || codes.includes(clean(x.ean, 80)) ||
+      codes.includes(clean(x.customSku, 80)) || codes.includes(clean(x.manufacturerSku, 80))) ?? asArray(d?.Item)[0];
     if (hit) {
-      if (url) await db.from("kiosk_item_map").upsert(
-        { product_url: url, item_id: hit.itemID, sku: clean(item.sku, 100), updated_at: new Date().toISOString() },
+      if (cacheKey) await db.from("kiosk_item_map").upsert(
+        { product_url: cacheKey, item_id: hit.itemID, sku: clean(item.sku, 100),
+          upc: clean(item.ean || item.upc, 40), name: clean(item.name, 200),
+          updated_at: new Date().toISOString() },
         { onConflict: "product_url" });
       return String(hit.itemID);
     }
   }
   return null;
+}
+
+// ---------- product variations (on demand, cached) ----------
+// mystrollers.com sends no CORS header, so the kiosk page cannot fetch
+// variations itself. Backend fetches the Lightspeed eCom product JSON
+// (?format=json) for the ONE product tapped — no 2,164-page scrape.
+// product.variants[] each carry title ("Color : ..."/"Size : ..."),
+// sku, ean, price, image id, stock. Cached in memory 6 hours.
+const variantCache = new Map<string, { at: number; data: any }>();
+async function productVariants(req: Request, b: any, ip: string) {
+  let u: URL;
+  try { u = new URL(clean(b.url, 500)); } catch { return fail(req, GENERIC, 400); }
+  if (!/(^|\.)mystrollers\.com$/.test(u.hostname) || !u.pathname.endsWith(".html"))
+    return fail(req, GENERIC, 400);
+  const key = u.origin + u.pathname;
+  const hit = variantCache.get(key);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return json(req, hit.data);
+  if (await rateLimited(`variants:${ip}`, 120))
+    return fail(req, "Too many tries. Please ask us at the counter.", 429);
+  await audit("product-variants", `variants:${ip}`, { url: key });
+  const r = await fetch(key + "?format=json", { headers: { Accept: "application/json" } }).catch(() => null);
+  if (!r?.ok) return fail(req, "Could not load choices for this item. Please ask us at the counter.", 502);
+  const prod = (await r.json().catch(() => ({})))?.product;
+  if (!prod) return fail(req, "Could not load choices for this item. Please ask us at the counter.", 502);
+  const variants = Object.values(prod.variants ?? {}).map((v: any) => ({
+    variantId: String(v.id),
+    label: clean(v.title, 160).replace(/\u200b/g, "").trim(),
+    sku: clean(v.sku, 80), ean: clean(v.ean, 40),
+    priceNum: Number(v.price?.price ?? prod.price?.price ?? 0) || 0,
+    image_url: v.image ? `https://cdn.shoplightspeed.com/shops/608968/files/${v.image}/650x650x2/image.jpg` : "",
+    inStock: !!v.stock?.on_stock,
+    stockNote: clean(v.stock?.delivery?.title, 80),
+  })).filter((v: any) => v.label && v.label.toLowerCase() !== "default");
+  const data = { variants };
+  variantCache.set(key, { at: Date.now(), data });
+  return json(req, data);
 }
 async function buildSaleLines(items: any[]): Promise<{ lines: any[]; unmapped: string[] }> {
   const lines: any[] = [], unmapped: string[] = [];
@@ -468,6 +517,7 @@ Deno.serve(async (req) => {
         if (!reg) return fail(req, "Registry not found. Please ask us at the counter.", 404);
         return json(req, { registry: reg });
       }
+      case "product-variants": return await productVariants(req, b, ip);
       case "create-quote": return await createQuote(req, b, ip);
       case "find-quote": return await findQuote(req, b, ip);
       case "update-quote": return await updateQuote(req, b, ip);
