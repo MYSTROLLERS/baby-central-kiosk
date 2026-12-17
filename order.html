@@ -205,13 +205,22 @@ async function loadCatalog(){
   catch(e){PRODUCTS=[]}
   renderChips();render();
 }
-const CATS=['All','Strollers','Furniture','Gear','Nursery','Feeding & Nursing','Toys','Accessories'];
-function renderChips(){$('chips').innerHTML=CATS.map(c=>`<button class="chip ${cat===c?'on':''}" onclick="cat='${c}';renderChips();render()">${c}</button>`).join('')}
+// Categories derived from catalog data (Dec 17 2026): feed top-level names,
+// collections folded into their parent, blank type -> Other. Counts shown,
+// truly-empty categories never render. Tapping a category clears search,
+// so a leftover search word cannot make categories look empty.
+const CAT_MAP={'Shop By Furniture Collections':'Furniture','Shop By Nursery Chairs':'Furniture','Single Stroller Collections':'Strollers','Double Stroller Collections':'Strollers','Closeout Items':'Closeouts','':'Other'};
+function topCat(p){const t=(p.type||'').split(' > ')[0].trim();return CAT_MAP[t]||t}
+function catList(){const counts={};PRODUCTS.forEach(p=>{const c=topCat(p);counts[c]=(counts[c]||0)+1});
+  const order=['Strollers','Furniture','Gear','Nursery','Feeding & Nursing','Toys','Accessories','Health & Safety','Clothing','Closeouts','Other'];
+  return ['All',...order.filter(c=>counts[c]),...Object.keys(counts).filter(c=>!order.includes(c)).sort()].map(c=>({name:c,count:c==='All'?PRODUCTS.length:counts[c]}))}
+function pickCat(c){cat=c;$('search').value='';renderChips();render()}
+function renderChips(){$('chips').innerHTML=catList().map(c=>`<button class="chip ${cat===c.name?'on':''}" onclick="pickCat('${c.name.replace(/'/g,"\\'")}')">${c.name} (${c.count})</button>`).join('')}
 function visibleProducts(){
   if(mode==='registry'&&registry) return registry.items;
   const q=$('search').value.trim().toLowerCase();
   let list=PRODUCTS;
-  if(cat!=='All') list=list.filter(p=>(p.type||'').includes(cat));
+  if(cat!=='All') list=list.filter(p=>topCat(p)===cat);
   if(q){const words=q.split(/\s+/);list=list.filter(p=>{const h=(p.name+' '+p.brand+' '+p.type).toLowerCase();return words.every(w=>h.includes(w))})}
   return list;
 }
