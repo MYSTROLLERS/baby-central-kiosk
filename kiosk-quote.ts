@@ -334,10 +334,28 @@ async function clearRegisterCache() {
 // phone made find-quote verify against the WRONG customerID, so a real
 // quote (2668, Dec 17 2026) came back "No quote found".
 async function kioskQuoteRow(phone: string, qnum = ""): Promise<any | null> {
-  let q = db.from("kiosk_quotes").select("*").eq("phone", phone);
-  if (qnum) q = q.eq("quote_id", qnum);
-  const { data, error } = await q.order("created_at", { ascending: false }).limit(1).maybeSingle();
-  logDbError("kiosk-quote-lookup", error);
+  // Robust (Dec 17 2026, quote 2668 still 404 with correct phone):
+  // quote_id is text PK. Query by quote_id ALONE first, then compare
+  // normalized phone in code — no combined PostgREST filter can hide
+  // the row (type/format/order), and stage logs show exactly where a
+  // lookup stops. Never log the phone itself.
+  if (qnum) {
+    const { data, error } = await db.from("kiosk_quotes").select("*")
+      .eq("quote_id", qnum).maybeSingle();
+    logDbError("kiosk-quote-lookup-by-id", error);
+    console.log("kiosk-quote find stage=row-by-id quote=" + qnum,
+      "found=" + !!data, "dbError=" + (error?.code ?? "none"),
+      "phoneMatch=" + (data ? digits(data.phone) === phone : false),
+      "storedPhoneLen=" + (data ? digits(data.phone).length : 0));
+    if (data && digits(data.phone) === phone) return data;
+    if (data) return null; // quote exists, phone mismatch: generic no-match
+  }
+  const { data, error } = await db.from("kiosk_quotes").select("*")
+    .eq("phone", phone).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  logDbError("kiosk-quote-lookup-by-phone", error);
+  console.log("kiosk-quote find stage=row-by-phone",
+    "found=" + !!data, "dbError=" + (error?.code ?? "none"),
+    "quote=" + (data?.quote_id ?? "none"));
   return data ?? null;
 }
 async function findCustomerByPhone(phone: string): Promise<any | null> {
@@ -976,8 +994,15 @@ async function findQuote(req: Request, b: any, ip: string) {
   // with the same phone, then rejected the real quote's customerID.
   const row = await kioskQuoteRow(phone, qnum);
   if (row) {
-    const d = await ls(`Quote/${row.quote_id}.json`).catch(() => null);
-    if (d?.Quote && !d.Quote.archived) {
+    const d = await ls(`Quote/${row.quote_id}.json`, {}, "find-quote-ls").catch((e) => {
+      console.error("kiosk-quote find stage=ls-quote quote=" + row.quote_id,
+        "status=" + (e?.status ?? "error"), String(e?.message ?? e).slice(0, 200));
+      return null;
+    });
+    console.log("kiosk-quote find stage=ls-quote quote=" + row.quote_id,
+      "found=" + !!d?.Quote, "archived=" + JSON.stringify(d?.Quote?.archived ?? null),
+      "saleID=" + (d?.Quote?.saleID ?? "none"));
+    if (d?.Quote && notArchived(d.Quote)) {
       const { items, customerName, discountApplied, customerID } = await loadQuoteSale(d.Quote);
       let address = parseAddress({ street: row.address_street, apt: row.address_apt,
         city: row.address_city, state: row.address_state, zip: row.address_zip });
@@ -993,10 +1018,10 @@ async function findQuote(req: Request, b: any, ip: string) {
   let quotes: any[] = [];
   if (qnum) {
     const d = await ls(`Quote/${qnum}.json`).catch(() => null);
-    if (d?.Quote && !d.Quote.archived) quotes = [d.Quote];
+    if (d?.Quote && notArchived(d.Quote)) quotes = [d.Quote];
   } else {
     const d = await ls("Quote.json?limit=100&sort=-quoteID");
-    quotes = asArray(d.Quote).filter((q: any) => !q.archived);
+    quotes = asArray(d.Quote).filter((q: any) => notArchived(q));
   }
   for (let i = 0; i < Math.min(quotes.length, 30); i += 5) {
     const batch = await Promise.all(quotes.slice(i, i + 5).map(async (q: any) => {
@@ -1032,7 +1057,7 @@ async function updateQuote(req: Request, b: any, ip: string) {
   const addrErr = addressError(address, items);
   if (addrErr) return fail(req, addrErr);
   const d = await ls(`Quote/${qnum}.json`).catch(() => null);
-  if (!d?.Quote || d.Quote.archived) return fail(req, NO_QUOTE, 404);
+  if (!d?.Quote || !notArchived(d.Quote)) return fail(req, NO_QUOTE, 404);
   const { customerID } = await loadQuoteSale(d.Quote);
   if (!row) {
     const customer = await findCustomerByPhone(phone);
