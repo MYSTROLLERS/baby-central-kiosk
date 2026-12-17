@@ -186,7 +186,12 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const keyOf=p=>p.cartKey||((p.url||('item:'+p.itemID))+(p.variantId?'#variant='+p.variantId:''));
 async function api(action,body){
   if(!CFG.apiBase) throw new Error('Ordering is not connected yet. Please ask us at the counter.');
-  const r=await fetch(CFG.apiBase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})});
+  let r;
+  try{r=await fetch(CFG.apiBase,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action,...body}),signal:AbortSignal.timeout(60000)})}
+  catch(e){throw new Error(action==='create-quote'||action==='update-quote'
+    ?'This is taking longer than usual. Please do not tap send again — ask us at the counter to check your quote.'
+    :'This is taking longer than usual. Please try again, or ask us at the counter.')}
   const d=await r.json().catch(()=>({}));
   if(!r.ok||d.error) throw new Error(d.error||'Something went wrong. Please ask us at the counter.');
   return d;
@@ -374,7 +379,9 @@ async function openReg(code){
 }
 async function findQuote(){
   const phone=$('qphone').value.trim(),quoteNumber=$('qnum').value.trim();
-  $('quoteerr').innerHTML='';
+  if(phone.replace(/\D/g,'').replace(/^1(?=\d{10}$)/,'').length!==10){
+    $('quoteerr').innerHTML='<div class="err">Please enter the 10-digit cell phone number on the quote.</div>';return}
+  $('quoteerr').innerHTML='<div class="err" style="background:#eef6ff;color:#245">Searching for your quote…</div>';
   try{
     const d=await api('find-quote',{phone,quoteNumber});
     quote=d.quote;mode='quote';
@@ -409,7 +416,8 @@ async function submitOrder(){
   const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
     itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty,
     variant:l.variant,variantId:l.variantId,sku:l.sku,ean:l.ean,upc:l.upc,priceNum:l.priceNum}));
-  $('send').disabled=true;$('send').textContent='Sending…';
+  $('send').disabled=true;$('send').textContent='Sending to counter… please wait';
+  const slowTimer=setTimeout(()=>{if($('send').disabled)$('send').textContent='Still saving… please do not tap again'},8000);
   try{
     const action=mode==='quote'?'update-quote':'create-quote';
     const d=await api(action,{name,phone,email,note,wantEmail,wantText,items,
@@ -430,7 +438,7 @@ async function submitOrder(){
     show('done');
     setTimeout(resetAll,(CFG.doneResetSeconds||30)*1000);
   }catch(e){$('checkouterr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
-  finally{$('send').disabled=false;$('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter'}
+  finally{clearTimeout(slowTimer);$('send').disabled=false;$('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter'}
 }
 loadCatalog();armIdle();
 </script></body></html>

@@ -100,12 +100,14 @@ const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
 // sb_secret_ keys are not JWTs: send on apikey header only. If the client
 // also sends Authorization: Bearer sb_secret_..., the platform rejects it
 // as Invalid JWT (Supabase docs). Strip that header for new-format keys.
+const fetchTimeout = (input: any, init: any = {}, ms = 15000) =>
+  fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(ms) });
 const dbFetch = (input: any, init: any = {}) => {
   const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
   const auth = headers.get("authorization") ?? "";
   if (SERVICE_KEY.startsWith("sb_") && auth.includes(SERVICE_KEY)) headers.delete("authorization");
   if (SERVICE_KEY && !headers.get("apikey")) headers.set("apikey", SERVICE_KEY);
-  return fetch(input, { ...init, headers });
+  return fetchTimeout(input, { ...init, headers }, 10000);
 };
 const db = createClient(SUPABASE_URL, SERVICE_KEY, {
   auth: { persistSession: false },
@@ -154,12 +156,20 @@ async function audit(event: string, rateKey: string, detail: Record<string, unkn
 }
 
 // ---------- Lightspeed OAuth (tokens server-side only) ----------
+let cachedToken = "", cachedTokenExp = 0;
 async function lsToken(): Promise<string> {
+  // Memory cache: previously EVERY Lightspeed call re-read the token row
+  // from Supabase first — a quote with several items paid that DB round
+  // trip a dozen+ times (slow second quote, Dec 17 2026).
+  if (cachedToken && cachedTokenExp > Date.now() + 60_000) return cachedToken;
   const { data, error } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed").maybeSingle();
   logDbError("token-lookup", error);
   if (!data) throw new Error("Lightspeed is not connected yet.");
-  if (new Date(data.expires_at).getTime() > Date.now() + 60_000) return data.access_token;
-  const r = await fetch(`${LS_AUTH}/token`, {
+  if (new Date(data.expires_at).getTime() > Date.now() + 60_000) {
+    cachedToken = data.access_token; cachedTokenExp = new Date(data.expires_at).getTime();
+    return cachedToken;
+  }
+  const r = await fetchTimeout(`${LS_AUTH}/token`, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token", client_id: LS_CLIENT_ID,
@@ -179,7 +189,9 @@ async function lsToken(): Promise<string> {
     updated_at: new Date().toISOString(),
   }).eq("provider", "lightspeed");
   logDbError("token-refresh-save", saveErr);
-  return t.access_token;
+  cachedToken = t.access_token;
+  cachedTokenExp = Date.now() + (t.expires_in ?? 3600) * 1000;
+  return cachedToken;
 }
 const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
 
@@ -211,7 +223,7 @@ class LsError extends Error {
 async function ls(path: string, init: RequestInit = {}, stage = path.split("?")[0]): Promise<any> {
   const token = await lsToken();
   const acct = await accountId();
-  const r = await fetch(`${LS_API}/Account/${acct}/${path}`, {
+  const r = await fetchTimeout(`${LS_API}/Account/${acct}/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
   });
@@ -314,7 +326,22 @@ async function clearRegisterCache() {
 }
 
 // ---------- customer find/create by phone ----------
+// Our own kiosk_quotes row is the fast, exact source: phone stored as
+// normalized 10 digits at create, quote_id is the number shown to the
+// customer. Lightspeed customer scan is only a fallback — it pages up
+// to 2,000 customers sequentially, and duplicate customers sharing one
+// phone made find-quote verify against the WRONG customerID, so a real
+// quote (2668, Dec 17 2026) came back "No quote found".
+async function kioskQuoteRow(phone: string, qnum = ""): Promise<any | null> {
+  let q = db.from("kiosk_quotes").select("*").eq("phone", phone);
+  if (qnum) q = q.eq("quote_id", qnum);
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(1).maybeSingle();
+  logDbError("kiosk-quote-lookup", error);
+  return data ?? null;
+}
 async function findCustomerByPhone(phone: string): Promise<any | null> {
+  const row = await kioskQuoteRow(phone);
+  if (row?.customer_id) return { customerID: row.customer_id };
   // R-Series: phones live on Contact. Page through customers with Contact
   // relation and match normalized digits. Verify search params in test;
   // swap for a server-side filter if the account supports it.
@@ -362,13 +389,14 @@ async function resolveItemID(item: any): Promise<string | null> {
   // Live lookup: itemCode matches UPC/EAN/itemID in R-Series (this is how
   // Mike's delivery/setup service codes 210000041890 / 210000062162 map);
   // customSku matches SKU.
-  const queries: string[] = [];
-  for (const code of codes) {
-    queries.push(`Item.json?itemCode=${encodeURIComponent(code)}&limit=5`);
-    queries.push(`Item.json?customSku=${encodeURIComponent(code)}&limit=5`);
-  }
-  for (const q of queries) {
-    const d = await ls(q).catch(() => null);
+  // itemCode first (ean/upc/sku in parallel), then customSku in parallel.
+  const querySets = [
+    codes.map((c) => `Item.json?itemCode=${encodeURIComponent(c)}&limit=5`),
+    codes.map((c) => `Item.json?customSku=${encodeURIComponent(c)}&limit=5`),
+  ];
+  for (const queries of querySets) {
+   const results = await Promise.all(queries.map((q) => ls(q).catch(() => null)));
+   for (const d of results) {
     const hit = asArray(d?.Item).find((x: any) =>
       codes.includes(clean(x.upc, 80)) || codes.includes(clean(x.ean, 80)) ||
       codes.includes(clean(x.customSku, 80)) || codes.includes(clean(x.manufacturerSku, 80))) ?? asArray(d?.Item)[0];
@@ -380,6 +408,7 @@ async function resolveItemID(item: any): Promise<string | null> {
         { onConflict: "product_url" });
       return String(hit.itemID);
     }
+   }
   }
   return null;
 }
@@ -402,7 +431,7 @@ async function productVariants(req: Request, b: any, ip: string) {
   if (await rateLimited(`variants:${ip}`, 120))
     return fail(req, "Too many tries. Please ask us at the counter.", 429);
   await audit("product-variants", `variants:${ip}`, { url: key });
-  const r = await fetch(key + "?format=json", { headers: { Accept: "application/json" } }).catch(() => null);
+  const r = await fetchTimeout(key + "?format=json", { headers: { Accept: "application/json" } }).catch(() => null);
   if (!r?.ok) return fail(req, "Could not load choices for this item. Please ask us at the counter.", 502);
   const prod = (await r.json().catch(() => ({})))?.product;
   if (!prod) return fail(req, "Could not load choices for this item. Please ask us at the counter.", 502);
@@ -419,16 +448,18 @@ async function productVariants(req: Request, b: any, ip: string) {
   variantCache.set(key, { at: Date.now(), data });
   return json(req, data);
 }
-async function buildSaleLines(items: any[]): Promise<{ lines: any[]; unmapped: string[] }> {
-  const lines: any[] = [], unmapped: string[] = [];
-  for (const it of items.slice(0, 50)) {
+async function buildSaleLines(items: any[], needPrices = false): Promise<{ lines: any[]; unmapped: string[] }> {
+  // Items resolve in parallel; server price lookup only when a staff
+  // discount needs it (it was an extra Lightspeed call per item always).
+  const resolved = await Promise.all(items.slice(0, 50).map(async (it) => {
     const qty = Math.min(99, Math.max(1, parseInt(it.qty) || 1));
     const itemID = await resolveItemID(it);
-    if (!itemID) { unmapped.push(clean(it.name, 120) || "An item"); continue; }
-    lines.push({ itemID, unitQuantity: qty,
-      _unitPrice: await linePrice(itemID, Number(it.priceNum) || 0) });
-  }
-  return { lines, unmapped };
+    if (!itemID) return { unmapped: clean(it.name, 120) || "An item" };
+    return { line: { itemID, unitQuantity: qty,
+      _unitPrice: needPrices ? await linePrice(itemID, Number(it.priceNum) || 0) : Number(it.priceNum) || 0 } };
+  }));
+  return { lines: resolved.flatMap((r: any) => r.line ? [r.line] : []),
+    unmapped: resolved.flatMap((r: any) => r.unmapped ? [r.unmapped] : []) };
 }
 // ---------- staff discount (PIN approved, entered per customer) ----------
 // Lightspeed docs (developers.lightspeedhq.com/retail/endpoints/Discount/,
@@ -616,7 +647,7 @@ async function emailQuote(to: string, name: string, quoteNumber: string, items: 
     discount: Discount | null = null, discountApplied = 0) {
   if (!RESEND_API_KEY || !isEmail(to)) return false;
   const rows = items.map((i) => `<tr><td>${clean(i.name, 140)}</td><td>× ${i.qty}</td></tr>`).join("");
-  const r = await fetch("https://api.resend.com/emails", {
+  const r = await fetchTimeout("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -646,7 +677,8 @@ async function createQuote(req: Request, b: any, ip: string) {
   const items = Array.isArray(b.items) ? b.items : [];
   if (!name || phone.length !== 10 || !items.length) return fail(req, "Please enter your name, cell phone, and at least one item.");
   if (b.wantEmail && !isEmail(email)) return fail(req, "Please enter your email, or uncheck Email me my quote.");
-  if (await rateLimited(`create:${ip}`, 30) || await rateLimited(`create:${phone}`, 10))
+  const [cRlIp, cRlPhone] = await Promise.all([rateLimited(`create:${ip}`, 30), rateLimited(`create:${phone}`, 10)]);
+  if (cRlIp || cRlPhone)
     return fail(req, "Too many orders from this kiosk. Please ask us at the counter.", 429);
 
   let notes = "Kiosk order";
@@ -670,7 +702,7 @@ async function createQuote(req: Request, b: any, ip: string) {
     notes += ` · ${discountLabel(discount)} (staff PIN)`;
   }
 
-  const { lines, unmapped } = await buildSaleLines(items);
+  const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us and we will add them for you.");
   const customerID = await findOrCreateCustomer(name, phone, email);
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
@@ -697,9 +729,10 @@ async function createQuote(req: Request, b: any, ip: string) {
     const { error: retryErr } = await db.from("kiosk_quotes").insert(quoteRow);
     logDbError("kiosk_quotes insert retry", retryErr);
   }
-  await audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode,
-    discount: discount ? { ...discount, applied: discountApplied } : null, discountWarning: discountWarning || undefined });
-  await audit("create-quote", `create:${phone}`, { quoteNumber });
+  await Promise.all([
+    audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode,
+      discount: discount ? { ...discount, applied: discountApplied } : null, discountWarning: discountWarning || undefined }),
+    audit("create-quote", `create:${phone}`, { quoteNumber })]);
 
   let emailed = false;
   if (b.wantEmail) emailed = await emailQuote(email, name, quoteNumber, items,
@@ -717,16 +750,15 @@ async function createQuote(req: Request, b: any, ip: string) {
 async function loadQuoteSale(quote: any) {
   const d = await ls(`Sale/${quote.saleID}.json?load_relations=["SaleLines","Customer"]`);
   const sale = d.Sale;
-  const items = [];
-  for (const l of asArray(sale.SaleLines?.SaleLine)) {
+  const items = await Promise.all(asArray(sale.SaleLines?.SaleLine).map(async (l: any) => {
     let name = l.Item?.description ?? "", priceNum = parseFloat(l.unitPrice ?? "0") || 0;
     if (!name && l.itemID) {
       const it = await ls(`Item/${l.itemID}.json`).catch(() => null);
       name = it?.Item?.description ?? `Item ${l.itemID}`;
       if (!priceNum) priceNum = parseFloat(it?.Item?.Prices?.ItemPrice?.[0]?.amount ?? "0") || 0;
     }
-    items.push({ itemID: String(l.itemID), name, qty: parseInt(l.unitQuantity) || 1, priceNum });
-  }
+    return { itemID: String(l.itemID), name, qty: parseInt(l.unitQuantity) || 1, priceNum };
+  }));
   const cust = sale.Customer ?? {};
   return { sale, items, customerID: String(sale.customerID ?? ""),
     discountApplied: parseFloat(sale.calcDiscount ?? "0") || 0,
@@ -736,10 +768,25 @@ async function loadQuoteSale(quote: any) {
 async function findQuote(req: Request, b: any, ip: string) {
   const phone = digits(b.phone), qnum = clean(b.quoteNumber, 20).replace(/\D/g, "");
   if (phone.length !== 10) return fail(req, NO_QUOTE, 404);
-  if (await rateLimited(`find:${ip}`, 30) || await rateLimited(`find:${phone}`, 15))
-    return fail(req, "Too many tries. Please ask us at the counter.", 429);
-  await audit("find-quote", `find:${ip}`, {}); await audit("find-quote", `find:${phone}`, {});
+  const [rlIp, rlPhone] = await Promise.all([rateLimited(`find:${ip}`, 30), rateLimited(`find:${phone}`, 15)]);
+  if (rlIp || rlPhone) return fail(req, "Too many tries. Please ask us at the counter.", 429);
+  await Promise.all([audit("find-quote", `find:${ip}`, {}), audit("find-quote", `find:${phone}`, {})]);
 
+  // Fast exact path: our row by normalized phone (+ quote number when
+  // given). Fixes Dec 17 2026 quote 2668 "No quote found": old code
+  // scanned Lightspeed customers and could match a duplicate customer
+  // with the same phone, then rejected the real quote's customerID.
+  const row = await kioskQuoteRow(phone, qnum);
+  if (row) {
+    const d = await ls(`Quote/${row.quote_id}.json`).catch(() => null);
+    if (d?.Quote && !d.Quote.archived) {
+      const { items, customerName, discountApplied } = await loadQuoteSale(d.Quote);
+      return json(req, { quote: { quoteNumber: String(d.Quote.quoteID),
+        customerName: customerName || row.customer_name, items, discountApplied } });
+    }
+    if (qnum) return fail(req, NO_QUOTE, 404);
+  }
+  // Fallback for quotes not created on the kiosk: Lightspeed scan.
   const customer = await findCustomerByPhone(phone);
   if (!customer) return fail(req, NO_QUOTE, 404);
   let quotes: any[] = [];
@@ -750,11 +797,14 @@ async function findQuote(req: Request, b: any, ip: string) {
     const d = await ls("Quote.json?limit=100&sort=-quoteID");
     quotes = asArray(d.Quote).filter((q: any) => !q.archived);
   }
-  // Verify the quote belongs to this phone's customer before showing it.
-  for (const q of quotes.slice(0, 30)) {
-    const { items, customerID, customerName, discountApplied } = await loadQuoteSale(q);
-    if (customerID === String(customer.customerID)) {
-      return json(req, { quote: { quoteNumber: String(q.quoteID), customerName, items, discountApplied } });
+  for (let i = 0; i < Math.min(quotes.length, 30); i += 5) {
+    const batch = await Promise.all(quotes.slice(i, i + 5).map(async (q: any) => {
+      try { return { q, ...(await loadQuoteSale(q)) }; } catch { return null; }
+    }));
+    for (const hit of batch) {
+      if (hit && hit.customerID === String(customer.customerID))
+        return json(req, { quote: { quoteNumber: String(hit.q.quoteID),
+          customerName: hit.customerName, items: hit.items, discountApplied: hit.discountApplied } });
     }
     if (qnum) break;
   }
@@ -766,18 +816,21 @@ async function updateQuote(req: Request, b: any, ip: string) {
   const items = Array.isArray(b.items) ? b.items : [];
   if (phone.length !== 10 || !qnum || !items.length) return fail(req, NO_QUOTE, 404);
   if (await rateLimited(`update:${ip}`, 30)) return fail(req, "Too many tries. Please ask us at the counter.", 429);
-  const customer = await findCustomerByPhone(phone);
+  const row = await kioskQuoteRow(phone, qnum);
   const d = await ls(`Quote/${qnum}.json`).catch(() => null);
-  if (!customer || !d?.Quote || d.Quote.archived) return fail(req, NO_QUOTE, 404);
+  if (!d?.Quote || d.Quote.archived) return fail(req, NO_QUOTE, 404);
   const { customerID } = await loadQuoteSale(d.Quote);
-  if (customerID !== String(customer.customerID)) return fail(req, NO_QUOTE, 404);
+  if (!row) {
+    const customer = await findCustomerByPhone(phone);
+    if (!customer || customerID !== String(customer.customerID)) return fail(req, NO_QUOTE, 404);
+  }
 
   let discount: Discount | null = null;
   if (b.discountToken) {
     discount = await consumeDiscountToken(b.discountToken);
     if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
   }
-  const { lines, unmapped } = await buildSaleLines(items);
+  const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us.");
   // Lightspeed: every quote modification gets a NEW saleID.
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
