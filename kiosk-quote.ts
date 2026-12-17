@@ -60,6 +60,40 @@ const QUOTE_FROM = env("QUOTE_EMAIL_FROM") || "Baby Central <quotes@mystrollers.
 const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256"); // hex sha256 of staff PIN, never the PIN itself
 const ALLOWED_ORIGINS = (env("ALLOWED_ORIGINS") ||
   "https://mystrollers.github.io,https://app.mystrollers.com").split(",").map((s) => s.trim());
+// Store-only IP allowlist (Mike Dec 17, 2026: "restrict to store internet
+// only"). KIOSK_ALLOWED_IPS = comma list of exact IPs (IPv4 and/or IPv6).
+// Unset/empty = OPEN, so ordering is not locked before Mike supplies the
+// store public IP. When set, enforced on every customer/staff action
+// (create/update/find-quote, registry-search/get, product-variants,
+// staff-discount-approve, staff-confirm-purchased). Health stays open
+// (reports only ipRestrictionConfigured boolean, never the IPs) so the
+// lock can be verified; oauth-start/callback stay open so Mike can
+// reconnect Lightspeed from anywhere (state + Lightspeed login still
+// gate it) — attempts are logged with the client IP.
+// Client IP: Supabase Edge sits behind Cloudflare, which overwrites
+// cf-connecting-ip with the real socket IP (spoof-proof). x-forwarded-for
+// first entry is client-supplied and spoofable, so it is NOT trusted for
+// the allowlist; fallbacks are x-real-ip (gateway-populated), then the
+// LAST x-forwarded-for hop (the one the edge appended).
+const normalizeIp = (s: string) => {
+  let ip = s.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7); // IPv4-mapped IPv6
+  return ip;
+};
+const KIOSK_ALLOWED_IPS = new Set(
+  env("KIOSK_ALLOWED_IPS").split(",").map(normalizeIp).filter(Boolean));
+function clientIp(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip");
+  if (cf) return normalizeIp(cf);
+  const real = req.headers.get("x-real-ip");
+  if (real) return normalizeIp(real);
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return normalizeIp(xff.split(",").pop() ?? "");
+  return "unknown";
+}
+const ipAllowed = (ip: string) =>
+  KIOSK_ALLOWED_IPS.size === 0 || KIOSK_ALLOWED_IPS.has(normalizeIp(ip));
+const STORE_ONLY = "This ordering page only works in the store.";
 const LS_API = "https://api.lightspeedapp.com/API/V3";
 const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
 
@@ -765,11 +799,15 @@ async function staffConfirm(req: Request, b: any, ip: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   const url = new URL(req.url);
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = clientIp(req);
   try {
     if (req.method === "GET") {
       const action = url.searchParams.get("action");
       if (action === "oauth-start") {
+        // Exempt from IP lock (Mike may reconnect from anywhere); logged.
+        console.log("kiosk-quote oauth-start ip=" + ip,
+          "ipRestrictionConfigured=" + (KIOSK_ALLOWED_IPS.size > 0),
+          "ipAllowed=" + ipAllowed(ip));
         if (!LS_CLIENT_ID || !LS_CLIENT_SECRET)
           return new Response("Connection failed at stage: lightspeed-keys-missing. Please tell Muse.", { status: 500 });
         const state = crypto.randomUUID();
@@ -844,9 +882,17 @@ Deno.serve(async (req) => {
       return json(req, { ok: true, service: "kiosk-quote" });
     }
     const b = await req.json().catch(() => ({}));
+    // Store-only lock: everything except health requires an allowed IP
+    // once KIOSK_ALLOWED_IPS is set. Unknown action also blocked (no
+    // information leak about which actions exist from outside).
+    if (b.action !== "health" && !ipAllowed(ip)) {
+      console.error("kiosk-quote ip-blocked action=" + clean(b.action, 40), "ip=" + ip);
+      return fail(req, STORE_ONLY, 403);
+    }
     switch (b.action) {
       case "health": return json(req, { ok: true, lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET),
         dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
+        ipRestrictionConfigured: KIOSK_ALLOWED_IPS.size > 0,
         registerSource: LS_REGISTER_ID ? "env" : cachedRegisterId ? "discovered" : "auto-discover" });
       case "registry-search": {
         const code = clean(b.code, 20);
