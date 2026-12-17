@@ -170,11 +170,12 @@ const CFG=window.KIOSK_CONFIG||{};
 let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
 let discount=null,discType='percent'; // {type,value,token,label} staff-approved
 // Quick-add services from Mike's Lightspeed system (Dec 17 2026). Codes are
-// exact; not in online feed, so price shows "at counter" — never guessed.
+// exact and sent in payload but NOT shown to customers (Mike Dec 17 2026).
+// Prices are Mike's: Delivery and setup $99, Delivery/Assembly/Removal $149.
 // Backend maps code via Lightspeed itemCode (matches UPC/EAN/itemID).
 const SERVICES=[
- {code:'210000041890',name:'Delivery and setup'},
- {code:'210000062162',name:'Delivery, Assembly, Removal Of All Box Of All Items'},
+ {code:'210000041890',name:'Delivery and setup',priceNum:99},
+ {code:'210000062162',name:'Delivery, Assembly, Removal Of All Box Of All Items',priceNum:149},
 ];
 const $=id=>document.getElementById(id);
 const money=n=>'$'+Number(n||0).toFixed(2);
@@ -216,14 +217,14 @@ function renderServices(){
   $('services').innerHTML=SERVICES.map(sv=>{
     const inCart=cart['service:'+sv.code]?.qty||0;
     return `<div class="service"><span class="t">&#128666; ${esc(sv.name)}</span>
-    <span class="d">Price at counter · Code ${sv.code}</span>
+    <span class="d">${money(sv.priceNum)}</span>
     <button class="add" onclick="addService('${sv.code}')">${inCart?'Added ('+inCart+') — tap to add another':'Add to Order'}</button></div>`}).join('');
 }
 function addService(code){
   const sv=SERVICES.find(x=>x.code===code);if(!sv)return;
   const k='service:'+code;
   if(!cart[k])cart[k]={cartKey:k,name:sv.name,brand:'Baby Central service',
-    sku:code,ean:code,upc:code,priceNum:0,priceAtCounter:true,qty:0};
+    sku:code,ean:code,upc:code,priceNum:sv.priceNum,qty:0};
   cart[k].qty++;render();
 }
 function render(){
