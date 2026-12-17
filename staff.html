@@ -13,7 +13,7 @@ button{width:100%;margin-top:24px;background:#2a9d6e;color:#fff;border:none;bord
 <div class="form"><h1>Registry gifts — payment received</h1>
 <p style="font-size:19px;color:#456">Use this ONLY after the customer paid at the register. It marks the gifts purchased on the registry.</p>
 <label>Quote number</label><input id="q" inputmode="numeric">
-<label>Who are you?</label><div class="chips" id="staff"></div>
+<div class="chips" id="staff"></div>
 <label>Your PIN (same as Lightspeed)</label><input id="pin" type="password" inputmode="numeric" autocomplete="off">
 <button onclick="go()">Payment Received — Mark Purchased</button><div id="msg"></div>
 <p style="font-size:17px;color:#678;margin-top:20px">PIN not set up yet? <a href="staff-setup.html">Staff PIN setup</a> (shared staff PIN needed).</p></div>
@@ -27,16 +27,10 @@ async function api(action,body){
   if(!r.ok||d.error)throw new Error(d.error||'Something went wrong.');
   return d;
 }
-async function loadStaff(){
-  try{const d=await api('staff-list',{});
-    document.getElementById('staff').innerHTML=
-      `<button class="chip ${!employeeId?'on':''}" onclick="pick('')">Shared PIN</button>`
-      +(d.staff||[]).map(m=>`<button class="chip ${employeeId===m.employeeId?'on':''}" ${m.pinSet?'':'disabled'} onclick="pick('${esc(m.employeeId)}')">${esc(m.name)}${m.pinSet?'':' (PIN not set)'}</button>`).join('');
-  }catch(e){document.getElementById('staff').innerHTML=
-    `<button class="chip on" onclick="pick('')">Shared PIN</button>
-     <span style="font-size:17px;color:#a60">Staff list did not load — shared PIN still works.</span>`}
-}
-function pick(id){employeeId=id;loadStaff()}
+function showChoices(choices){
+  document.getElementById('staff').innerHTML='<label style="width:100%">Two workers use that PIN — tap your name:</label>'
+    +choices.map(m=>`<button class="chip" onclick="pick('${esc(m.employeeId)}')">${esc(m.name)}</button>`).join('');}
+function pick(id){employeeId=id;go()}
 async function go(){
   const msg=document.getElementById('msg');msg.textContent='Working…';
   try{
@@ -44,11 +38,12 @@ async function go(){
       quoteNumber:document.getElementById('q').value,
       employeeId:employeeId||undefined,
       pin:document.getElementById('pin').value});
+    if(d.needName){showChoices(d.choices||[]);msg.textContent=d.message||'Tap your name to continue.';return}
     msg.textContent=(d.already?'Already marked purchased. Nothing changed.'
       :'Done — gifts marked purchased on the registry.')
       +(d.employeeName?' Confirmed by '+d.employeeName+'.':'');
+    employeeId='';document.getElementById('staff').innerHTML='';
   }catch(e){msg.textContent=e.message||'Could not reach the system. Check the connection and try again.'}
-  document.getElementById('pin').value='';
+  if(!document.getElementById('staff').innerHTML)document.getElementById('pin').value='';
 }
-loadStaff();
 </script></body></html>

@@ -605,8 +605,10 @@ async function checkStaffPin(pin: unknown): Promise<boolean> {
 // salted SHA-256 hash (pin_hash = sha256(salt + ":" + pin), salt random
 // per worker). Plain PINs are never stored or logged. Setup/reset/disable
 // is gated by the existing shared staff PIN (admin gate). Discount +
-// registry-confirm: tap name + own PIN; shared PIN stays as transition
-// fallback when no name is picked. Employee list comes live from
+// registry-confirm: enter PIN only (Mike Dec 17 2026 — automatic by PIN,
+// no name tap); backend checks every active worker hash, a unique match
+// identifies the worker, duplicates ask to tap a name, and the shared
+// PIN is only a fallback when no worker matches. Employee list comes live from
 // Lightspeed Employee.json (needs employee:admin_employees scope — Mike
 // reconnects once); archived/locked-out/other-shop-limited workers drop
 // off automatically, so their PIN stops working. PIN changes inside
@@ -655,6 +657,16 @@ async function staffPinSetup(req: Request, b: any, ip: string) {
   if (!member) return fail(req, "That worker is not on the active Lightspeed list for this shop.", 404);
   if (!validWorkerPin(b.pin))
     return fail(req, "PIN must be 4 to 10 numbers — use the same PIN as Lightspeed.");
+  // No two active workers may share a PIN: PIN-only entry identifies the
+  // worker, so a duplicate would force a name tap every time.
+  const rows = await staffPinRows();
+  for (const [otherId, row] of rows) {
+    if (otherId === employeeId || !row?.pin_hash || row.active === false) continue;
+    if (await sha256(`${row.salt}:${clean(b.pin, 20)}`) === row.pin_hash)
+      return fail(req, "Another worker already uses that PIN. Each worker needs their own PIN number — please change it in Lightspeed first, then save it here.", 409);
+  }
+  if (await checkStaffPin(b.pin))
+    return fail(req, "That is the shared staff PIN. Please use your own Lightspeed PIN.", 409);
   const salt = [...crypto.getRandomValues(new Uint8Array(16))]
     .map((x) => x.toString(16).padStart(2, "0")).join("");
   const { error } = await db.from("kiosk_staff_pins").upsert({
@@ -686,21 +698,33 @@ async function staffPinActive(req: Request, b: any, ip: string) {
   return json(req, { ok: true, employeeId, active: b.active !== false });
 }
 type StaffAuth = { employeeId?: string; employeeName: string; sharedPin: boolean };
-// Name picked -> that worker's PIN only (no shared-PIN bypass under a
-// name). No name -> shared PIN fallback during transition.
-async function verifyStaff(b: any): Promise<StaffAuth | null> {
+type StaffVerify = StaffAuth | { ambiguous: StaffMember[] } | null;
+// PIN only (Mike Dec 17 2026): check every active worker's hash — a
+// unique match identifies the worker automatically. Same PIN on 2+
+// workers (setup now prevents this) returns the choices so the page can
+// ask for a name tap, then resubmits with employeeId. Shared PIN is a
+// fallback only when NO worker matches (worker match wins).
+async function verifyStaff(b: any): Promise<StaffVerify> {
+  const pin = clean(b.pin, 20);
   const employeeId = clean(b.employeeId, 20);
-  if (!employeeId)
-    return (await checkStaffPin(b.pin))
-      ? { employeeName: "Shared staff PIN", sharedPin: true } : null;
-  const member = (await staffList()).find((m) => m.employeeId === employeeId);
-  if (!member) return null;
-  const row = (await staffPinRows()).get(employeeId);
-  if (!row?.pin_hash || row.active === false) return null;
-  const hash = await sha256(`${row.salt}:${clean(b.pin, 20)}`);
-  return hash === row.pin_hash
-    ? { employeeId, employeeName: member.name, sharedPin: false } : null;
+  const [list, rows] = await Promise.all([staffList(), staffPinRows()]);
+  const matches: StaffMember[] = [];
+  for (const m of list) {
+    if (employeeId && m.employeeId !== employeeId) continue;
+    const row = rows.get(m.employeeId);
+    if (!row?.pin_hash || row.active === false) continue;
+    if (await sha256(`${row.salt}:${pin}`) === row.pin_hash) matches.push(m);
+  }
+  if (matches.length === 1)
+    return { employeeId: matches[0].employeeId, employeeName: matches[0].name, sharedPin: false };
+  if (matches.length > 1) return { ambiguous: matches };
+  if (!employeeId && await checkStaffPin(pin))
+    return { employeeName: "Shared staff PIN", sharedPin: true };
+  return null;
 }
+const needName = (req: Request, choices: StaffMember[]) => json(req, {
+  needName: true, choices,
+  message: "Two workers use that PIN. Tap your name to continue." });
 
 // PIN -> one-time token (15 min), stored server-side only. The kiosk page
 // never holds the PIN after entry and cannot forge a discount: create /
@@ -711,12 +735,11 @@ async function staffDiscountApprove(req: Request, b: any, ip: string) {
   const discount = parseDiscount(b);
   if (!discount) return fail(req, "Enter a discount: percent 1-100, or a dollar amount above $0.");
   const staff = await verifyStaff(b);
+  if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
   if (!staff) {
     await audit("discount-pin-wrong", `discount-pin:${ip}`,
       { employeeId: clean(b.employeeId, 20) || undefined });
-    return fail(req, b.employeeId
-      ? "Wrong PIN for that worker, or PIN not set up yet. Use the shared PIN, or set it up on the staff setup page."
-      : "Wrong PIN.", 403);
+    return fail(req, "Wrong PIN. If your PIN is not set up yet, use the shared PIN or set it up on the staff setup page.", 403);
   }
   discount.employeeId = staff.employeeId;
   discount.employeeName = staff.employeeName;
@@ -1122,12 +1145,11 @@ async function staffConfirm(req: Request, b: any, ip: string) {
   if (await rateLimited(`staff-pin:${ip}`, 10))
     return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
   const staff = await verifyStaff(b);
+  if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
   if (!staff) {
     await audit("staff-pin-wrong", `staff-pin:${ip}`,
       { employeeId: clean(b.employeeId, 20) || undefined });
-    return fail(req, b.employeeId
-      ? "Wrong PIN for that worker, or PIN not set up yet. Use the shared PIN, or set it up on the staff setup page."
-      : "Wrong PIN.", 403);
+    return fail(req, "Wrong PIN. If your PIN is not set up yet, use the shared PIN or set it up on the staff setup page.", 403);
   }
   const qnum = clean(b.quoteNumber, 20).replace(/\D/g, "");
   const { data: row } = await db.from("kiosk_quotes").select("*").eq("quote_id", qnum).maybeSingle();
