@@ -734,18 +734,12 @@ async function consumeDiscountToken(token: unknown): Promise<Discount | null> {
 // Server-side line prices (page prices are display-only, never trusted
 // for a dollar cap or proportional split).
 async function linePrice(itemID: string, fallback: number): Promise<number> {
-  const d = await ls(`Item/${itemID}.json?load_relations=["Prices"]`).catch(() => null);
+  // Prices is returned by default on Item; it is NOT a loadable relation
+  // (load_relations=["Prices"] -> 400, seen Dec 17 2026).
+  const d = await ls(`Item/${itemID}.json`).catch(() => null);
   const prices = asArray(d?.Item?.Prices?.ItemPrice);
   const amt = parseFloat(prices.find((x: any) => x.useType === "Default")?.amount ?? prices[0]?.amount ?? "");
   return isFinite(amt) && amt > 0 ? amt : fallback;
-}
-
-async function createDiscountRecord(name: string, fields: Record<string, unknown>): Promise<string> {
-  const d = await ls("Discount.json", {
-    method: "POST",
-    body: JSON.stringify({ name: clean(name, 80), requireCustomer: true, ...fields }),
-  });
-  return String(d.Discount.discountID);
 }
 
 // Returns saleID + discount dollars Lightspeed actually applied
@@ -769,42 +763,25 @@ async function createUncompletedSale(customerID: string, lines: any[],
   // from a PIN-approved discount token on the order; a plain order has
   // discount=null here and cannot reach createDiscountRecord).
   if (discount) {
-    const stamp = new Date().toISOString().slice(0, 10);
+    // Direct SaleLine fields (SaleLine POST attributes include
+    // discountAmount/discountPercent, XOR; percent 0..1) — no Discount
+    // record creation, which kept 403ing even with admin_purchases
+    // scope (quotes 2667/2668 notes-only, Dec 17 2026). Percent on
+    // every line = same total as sale-level percent.
     const subtotal = round2(lines.reduce((sum, l) => sum + (l._unitPrice || 0) * l.unitQuantity, 0));
     if (discount.type === "dollar" && discount.value > subtotal)
       throw new Error("Discount is more than the order total. Staff: please re-enter the discount.");
     expected = discount.type === "percent" ? round2(subtotal * discount.value / 100) : discount.value;
-    try {
     if (discount.type === "percent") {
-      const id = await createDiscountRecord(
-        `Kiosk staff ${discount.value}% ${stamp}`, { discountPercent: discount.value / 100 });
-      payload.Discount = { discountID: id };
+      for (const l of lines) l.discountPercent = discount.value / 100;
     } else {
-      // Proportional per line, rounding remainder on the largest line.
       let assigned = 0;
-      const shares = lines.map((l, i) => {
-        if (i === lines.length - 1) return round2(discount.value - assigned);
-        const share = round2(discount.value * ((l._unitPrice || 0) * l.unitQuantity) / subtotal);
+      lines.forEach((l, i) => {
+        const share = i === lines.length - 1 ? round2(discount.value - assigned)
+          : round2(discount.value * ((l._unitPrice || 0) * l.unitQuantity) / subtotal);
         assigned = round2(assigned + share);
-        return share;
+        if (share > 0) l.discountAmount = share;
       });
-      for (let i = 0; i < lines.length; i++) {
-        if (shares[i] <= 0) continue;
-        const id = await createDiscountRecord(
-          `Kiosk staff $${discount.value.toFixed(2)} ${stamp}`, { discountAmount: shares[i] });
-        lines[i].Discount = { discountID: id };
-      }
-    }
-    } catch (e) {
-      // Never lose the order over a discount (403 Insufficient rights
-      // when the OAuth grant lacks employee:admin_purchases, or any
-      // other Discount.json failure): strip every discount reference,
-      // save the quote full-price, warn staff to add it at the counter.
-      console.error("kiosk-quote stage=discount-create failed, saving quote without discount",
-        e instanceof LsError ? `status=${e.status} message=${e.lsMessage}` : String(e).slice(0, 200));
-      delete payload.Discount;
-      for (const l of lines) delete l.Discount;
-      expected = 0; discountWarning = DISCOUNT_FAIL_WARNING;
     }
   }
   for (const l of lines) delete l._unitPrice;
@@ -815,12 +792,11 @@ async function createUncompletedSale(customerID: string, lines: any[],
     // Stale/archived cached register: clear, rediscover, retry exactly once.
     if (e instanceof LsError && discount && !discountWarning &&
         (e.status === 403 || /discount|insufficient rights/i.test(e.lsMessage))) {
-      // Discount record created but attaching it was refused: retry the
+      // Direct line discount refused (rights): retry the
       // Sale once with all discount references stripped.
       console.error("kiosk-quote stage=sale-create discount refused, retrying without discount",
         "status=" + e.status, "message=" + e.lsMessage);
-      delete payload.Discount;
-      for (const l of lines) delete l.Discount;
+      for (const l of lines) { delete l.discountAmount; delete l.discountPercent; }
       expected = 0; discountWarning = DISCOUNT_FAIL_WARNING;
       d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) }, "sale-create-no-discount");
     } else if (e instanceof LsError && /register/i.test(e.lsMessage) && !LS_REGISTER_ID) {
@@ -836,8 +812,10 @@ async function createUncompletedSale(customerID: string, lines: any[],
   if (discount && Math.abs(discountApplied - expected) > 0.02) {
     const check = await ls(`Sale/${saleID}.json`).catch(() => null);
     discountApplied = parseFloat(check?.Sale?.calcDiscount ?? "0") || 0;
-    if (Math.abs(discountApplied - expected) > 0.02)
+    if (Math.abs(discountApplied - expected) > 0.02) {
       console.error("kiosk-quote discount mismatch", saleID, "expected", expected, "applied", discountApplied);
+      if (!discountWarning) discountWarning = DISCOUNT_FAIL_WARNING;
+    }
   }
   return { saleID, discountApplied: discountWarning ? 0 : discountApplied, discountWarning };
 }
