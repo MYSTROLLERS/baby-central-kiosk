@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- v2-house-fix 2026-12-17: house button pinned to viewport (was pushed below fold) -->
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Baby Central Kiosk</title>
@@ -11,7 +12,11 @@ body{font-family:Arial,Helvetica,sans-serif;color:#17323a;
 .view.on{display:flex}
 .logo{width:min(62vw,640px);max-height:16vh;object-fit:contain}
 .deco{position:absolute;pointer-events:none;opacity:.75;font-weight:700;z-index:0}
-#start>*{position:relative;z-index:1}
+/* NOTE: :not(.deco):not(.house) is load-bearing — plain #start>* has ID
+   specificity and overrode .house/.deco position:absolute, dropping the
+   house button into flow below the footer, off-screen (Mike's Dell photo
+   Dec 17, 2026). House buttons are position:fixed to the viewport. */
+#start>*:not(.deco):not(.house){position:relative;z-index:1}
 /* START — matches Mike's photo of current OptiSigns gift page */
 #start{padding:3.5vh 4vw 0}
 #start h1{font-size:min(10.5vw,104px);font-weight:900;color:#111;text-align:center;line-height:1.12;margin-top:2.2vh;letter-spacing:.01em}
@@ -24,15 +29,15 @@ body{font-family:Arial,Helvetica,sans-serif;color:#17323a;
 .foot{margin-top:auto;width:100vw;background:linear-gradient(180deg,rgba(147,169,184,.25),rgba(120,143,160,.55));
  text-align:center;padding:2vh 4vw 3.4vh;font-size:min(3.9vw,37px);font-weight:800;color:#111;line-height:1.45}
 .foot .teal{color:#0b5e6b;font-weight:600}
-.house{position:absolute;left:4vw;bottom:3vh;width:96px;height:96px;border-radius:24px;background:#0b4f5c;
- border:none;font-size:56px;box-shadow:0 6px 18px rgba(0,0,0,.2);cursor:pointer;color:#fff;z-index:2}
+.house{position:fixed;left:4vw;bottom:3vh;width:96px;height:96px;border-radius:24px;background:#0b4f5c;
+ border:none;font-size:56px;box-shadow:0 6px 18px rgba(0,0,0,.2);cursor:pointer;color:#fff;z-index:50}
 /* HOME — matches Mike's photo of current OptiSigns Shop by Brand page */
 #home{padding:2.2vh 3.5vw 2vh}
 #home .logo{width:min(52vw,540px);max-height:12.5vh}
 #home h2{font-family:Georgia,'Times New Roman',serif;font-size:min(5.6vw,54px);letter-spacing:.05em;margin-top:.8vh;color:#1c2b33}
 #home .tag{font-family:Georgia,serif;font-style:italic;font-size:min(3.4vw,32px);color:#33454e;margin-bottom:1.6vh}
-.house-sm{position:absolute;top:2.4vh;left:4vw;width:64px;height:64px;border-radius:50%;
- background:rgba(255,255,255,.35);border:none;font-size:32px;color:#33525e;cursor:pointer;z-index:2}
+.house-sm{position:fixed;top:2.4vh;left:4vw;width:64px;height:64px;border-radius:50%;
+ background:rgba(255,255,255,.35);border:none;font-size:32px;color:#33525e;cursor:pointer;z-index:50}
 .teddy{position:absolute;top:2vh;right:4vw;font-size:84px;opacity:.35;pointer-events:none}
 .star-l{display:none}
 .btns{width:100%;display:flex;flex-direction:column;gap:1vh;margin-bottom:1.6vh}
@@ -97,8 +102,8 @@ body{font-family:Arial,Helvetica,sans-serif;color:#17323a;
  .qr:first-child{left:1.4vw} .qr:last-child{right:1.4vw}
  .qr img{width:100%;height:auto}
  .qr div{font-size:min(.72vw,14px);margin-top:.6vh;color:#2c3a2e;line-height:1.3}
- .house-mid{position:absolute;left:50%;transform:translateX(-50%);bottom:.6vh;
-  font-size:34px;color:#eef2e2;padding:0;z-index:2}
+ .house-mid{position:fixed;left:50%;transform:translateX(-50%);bottom:1.2vh;
+  font-size:34px;color:#eef2e2;padding:0;z-index:50}
 }
 /* Dell mouse: hover + keyboard focus (touch screens unaffected) */
 @media (hover:hover) and (pointer:fine){
