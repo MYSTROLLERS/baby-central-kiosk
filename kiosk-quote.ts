@@ -439,6 +439,15 @@ async function buildSaleLines(items: any[]): Promise<{ lines: any[]; unmapped: s
 // split proportionally across lines, one Discount record per line share,
 // attached to that SaleLine. Discount records are named/dated so they are
 // recognizable in Admin > Sales > Discounts; archive old ones in cleanup.
+// Creating Discount records needs OAuth scope employee:admin_purchases
+// ("payment types, discounts, and taxes" — Lightspeed Access Scopes doc,
+// checked Dec 17 2026). The Dec 17 connection was granted WITHOUT it
+// (register/customers/inventory only), so Discount.json returned 403
+// "Insufficient rights" and killed the whole quote. Two fixes: oauth-start
+// now requests the scope (Mike must reconnect once to grant it; the
+// authorizing employee must also hold that right in Retail), AND a
+// discount failure must never lose the order — see createUncompletedSale:
+// quote is created WITHOUT the discount + clear staff warning.
 type Discount = { type: "percent" | "dollar"; value: number };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 function parseDiscount(b: any): Discount | null {
@@ -513,8 +522,10 @@ async function createDiscountRecord(name: string, fields: Record<string, unknown
 
 // Returns saleID + discount dollars Lightspeed actually applied
 // (calcDiscount re-read), so a silent non-apply is caught + warned.
+const DISCOUNT_FAIL_WARNING =
+  "Staff discount could not be added in Lightspeed — quote saved WITHOUT the discount. Staff: please add the discount at the counter.";
 async function createUncompletedSale(customerID: string, lines: any[],
-    discount: Discount | null = null): Promise<{ saleID: string; discountApplied: number }> {
+    discount: Discount | null = null): Promise<{ saleID: string; discountApplied: number; discountWarning: string }> {
   const payload: any = {
     customerID, shopID: await shopId(), employeeID: await employeeId(),
     registerID: await registerId(), completed: false,
@@ -522,13 +533,17 @@ async function createUncompletedSale(customerID: string, lines: any[],
   };
   const taxCat = await taxCategoryId();
   if (taxCat) payload.taxCategoryID = taxCat;
-  let expected = 0;
+  let expected = 0, discountWarning = "";
+  // No staff discount -> Discount.json is NEVER called (Dec 17 403 came
+  // from a PIN-approved discount token on the order; a plain order has
+  // discount=null here and cannot reach createDiscountRecord).
   if (discount) {
     const stamp = new Date().toISOString().slice(0, 10);
     const subtotal = round2(lines.reduce((sum, l) => sum + (l._unitPrice || 0) * l.unitQuantity, 0));
     if (discount.type === "dollar" && discount.value > subtotal)
       throw new Error("Discount is more than the order total. Staff: please re-enter the discount.");
     expected = discount.type === "percent" ? round2(subtotal * discount.value / 100) : discount.value;
+    try {
     if (discount.type === "percent") {
       const id = await createDiscountRecord(
         `Kiosk staff ${discount.value}% ${stamp}`, { discountPercent: discount.value / 100 });
@@ -549,6 +564,17 @@ async function createUncompletedSale(customerID: string, lines: any[],
         lines[i].Discount = { discountID: id };
       }
     }
+    } catch (e) {
+      // Never lose the order over a discount (403 Insufficient rights
+      // when the OAuth grant lacks employee:admin_purchases, or any
+      // other Discount.json failure): strip every discount reference,
+      // save the quote full-price, warn staff to add it at the counter.
+      console.error("kiosk-quote stage=discount-create failed, saving quote without discount",
+        e instanceof LsError ? `status=${e.status} message=${e.lsMessage}` : String(e).slice(0, 200));
+      delete payload.Discount;
+      for (const l of lines) delete l.Discount;
+      expected = 0; discountWarning = DISCOUNT_FAIL_WARNING;
+    }
   }
   for (const l of lines) delete l._unitPrice;
   let d: any;
@@ -556,7 +582,17 @@ async function createUncompletedSale(customerID: string, lines: any[],
     d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) }, "sale-create");
   } catch (e) {
     // Stale/archived cached register: clear, rediscover, retry exactly once.
-    if (e instanceof LsError && /register/i.test(e.lsMessage) && !LS_REGISTER_ID) {
+    if (e instanceof LsError && discount && !discountWarning &&
+        (e.status === 403 || /discount|insufficient rights/i.test(e.lsMessage))) {
+      // Discount record created but attaching it was refused: retry the
+      // Sale once with all discount references stripped.
+      console.error("kiosk-quote stage=sale-create discount refused, retrying without discount",
+        "status=" + e.status, "message=" + e.lsMessage);
+      delete payload.Discount;
+      for (const l of lines) delete l.Discount;
+      expected = 0; discountWarning = DISCOUNT_FAIL_WARNING;
+      d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) }, "sale-create-no-discount");
+    } else if (e instanceof LsError && /register/i.test(e.lsMessage) && !LS_REGISTER_ID) {
       console.error("kiosk-quote stage=sale-create register rejected, rediscovering",
         "registerID=" + payload.registerID, "message=" + e.lsMessage);
       await clearRegisterCache();
@@ -572,7 +608,7 @@ async function createUncompletedSale(customerID: string, lines: any[],
     if (Math.abs(discountApplied - expected) > 0.02)
       console.error("kiosk-quote discount mismatch", saleID, "expected", expected, "applied", discountApplied);
   }
-  return { saleID, discountApplied };
+  return { saleID, discountApplied: discountWarning ? 0 : discountApplied, discountWarning };
 }
 
 // ---------- email via Resend ----------
@@ -588,7 +624,7 @@ async function emailQuote(to: string, name: string, quoteNumber: string, items: 
       subject: `Your Baby Central quote #${quoteNumber}`,
       html: `<p>Hi ${clean(name, 80)},</p><p>Here is your Baby Central quote <b>#${quoteNumber}</b>:</p>
         <table>${rows}</table>
-        ${discount ? `<p>Staff discount (${discountLabel(discount)}): -$${discountApplied.toFixed(2)}</p>` : ""}
+        ${discount && discountApplied > 0 ? `<p>Staff discount (${discountLabel(discount)}): -$${discountApplied.toFixed(2)}</p>` : ""}
         <p>${totalNote}</p>
         <p>Pay at the counter — give your name or quote number.<br>
         Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</p>`,
@@ -637,7 +673,8 @@ async function createQuote(req: Request, b: any, ip: string) {
   const { lines, unmapped } = await buildSaleLines(items);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us and we will add them for you.");
   const customerID = await findOrCreateCustomer(name, phone, email);
-  const { saleID, discountApplied } = await createUncompletedSale(customerID, lines, discount);
+  const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
+  if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   const q = await ls("Quote.json", {
     method: "POST",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes, issueDate: new Date().toISOString() }),
@@ -661,7 +698,7 @@ async function createQuote(req: Request, b: any, ip: string) {
     logDbError("kiosk_quotes insert retry", retryErr);
   }
   await audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode,
-    discount: discount ? { ...discount, applied: discountApplied } : null });
+    discount: discount ? { ...discount, applied: discountApplied } : null, discountWarning: discountWarning || undefined });
   await audit("create-quote", `create:${phone}`, { quoteNumber });
 
   let emailed = false;
@@ -670,7 +707,7 @@ async function createQuote(req: Request, b: any, ip: string) {
     discount, discountApplied);
   const warnings = [
     unmapped.length ? `Please ask at the counter about: ${unmapped.join(", ")}` : "",
-    discount && discountApplied <= 0 ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : "",
+    discountWarning || (discount && discountApplied <= 0 ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : ""),
   ].filter(Boolean);
   return json(req, { quoteNumber, emailed, unmapped,
     discount: discount ? { ...discount, applied: discountApplied } : null,
@@ -743,10 +780,11 @@ async function updateQuote(req: Request, b: any, ip: string) {
   const { lines, unmapped } = await buildSaleLines(items);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us.");
   // Lightspeed: every quote modification gets a NEW saleID.
-  const { saleID, discountApplied } = await createUncompletedSale(customerID, lines, discount);
+  const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
   let notes = d.Quote.notes || "Kiosk order";
   if (b.wantText && !notes.includes("Ikeono")) notes += " · Text quote via Ikeono";
   if (discount) notes += ` · ${discountLabel(discount)} (staff PIN)`;
+  if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
   await ls(`Quote/${qnum}.json`, {
     method: "PUT",
@@ -767,8 +805,8 @@ async function updateQuote(req: Request, b: any, ip: string) {
       "Updated quote. Tax is calculated at the counter.", discount, discountApplied);
   return json(req, { quoteNumber: qnum, emailed, unmapped,
     discount: discount ? { ...discount, applied: discountApplied } : null,
-    warning: discount && discountApplied <= 0
-      ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : undefined });
+    warning: discountWarning || (discount && discountApplied <= 0
+      ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : undefined) });
 }
 
 async function staffConfirm(req: Request, b: any, ip: string) {
@@ -817,7 +855,7 @@ Deno.serve(async (req) => {
           return new Response(`Connection failed at stage: state-save (db ${stateErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
         }
         const auth = `${LS_AUTH}/authorize?response_type=code&client_id=${LS_CLIENT_ID}` +
-          `&scope=employee:register employee:customers employee:inventory` +
+          `&scope=employee:register employee:customers employee:inventory employee:admin_purchases` +
           `&redirect_uri=${encodeURIComponent(LS_REDIRECT_URI)}&state=${state}`;
         return Response.redirect(auth, 302);
       }
