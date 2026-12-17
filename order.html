@@ -22,6 +22,7 @@ input[type=text],input[type=tel],input[type=email],input[type=password],input[ty
 .discrow{display:flex;justify-content:space-between;align-items:center;font-size:22px;font-weight:800;color:#2a9d6e;margin-top:14px}
 .discrow button{background:none;border:none;color:#c0392b;font-size:20px;font-weight:800;cursor:pointer}
 .subtotal{display:flex;justify-content:space-between;font-size:22px;font-weight:700;color:#567;margin-top:16px}
+.addrgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}.addrgrid .wide{grid-column:1/-1}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:8px}
 .seg button{border:4px solid #d7e6f2;background:#fff;border-radius:18px;padding:20px;font-size:25px;font-weight:900;cursor:pointer}
 .seg button.on{border-color:#e7548c;background:#fff5f9}
@@ -130,6 +131,15 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <label>Your name</label><input id="cname" type="text" autocomplete="off">
 <label>Cell phone number</label><input id="cphone" type="tel" inputmode="tel">
 <label>Email (optional)</label><input id="cemail" type="email">
+<h2 style="margin-top:28px">Delivery address</h2>
+<p id="addrnote">Optional. Add it if you want delivery.</p>
+<div class="addrgrid">
+<div class="wide"><label>Street address</label><input id="cstreet" type="text" autocomplete="off" placeholder="Example: 123 Ocean Avenue"></div>
+<div class="wide"><label>Apartment / floor (optional)</label><input id="capt" type="text" autocomplete="off" placeholder="Example: Apt 4B"></div>
+<div><label>City</label><input id="ccity" type="text" autocomplete="off" placeholder="Brooklyn"></div>
+<div><label>State</label><input id="cstate" type="text" autocomplete="off" maxlength="2" placeholder="NY" style="text-transform:uppercase"></div>
+<div><label>ZIP code</label><input id="czip" type="text" inputmode="numeric" autocomplete="off" placeholder="11223"></div>
+</div>
 <label>Note for us (optional)</label><input id="cnote" type="text">
 <label class="check"><input id="want-email" type="checkbox"> Email me my quote</label>
 <label class="check"><input id="want-text" type="checkbox"> Text me my quote</label>
@@ -200,7 +210,7 @@ function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remov
 function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
 function resetAll(){closePicker();closeDiscount();discount=null;cart={};mode='shop';registry=null;quote=null;$('search').value='';
-  ['cname','cphone','cemail','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
+  ['cname','cphone','cemail','cstreet','capt','ccity','cstate','czip','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
   $('want-email').checked=$('want-text').checked=false;
   $('regbanner').style.display=$('quotebanner').style.display='none';
   $('regresults').innerHTML=$('quoteerr').innerHTML=$('checkouterr').innerHTML='';
@@ -398,20 +408,35 @@ function addToQuote(){mode='quote';cart={};discount=null;
   $('quotebanner').innerHTML=`<b>Adding to your quote #${esc(quote.quoteNumber)}</b><br>
     <span style="font-size:20px;color:#567">Your saved items are already in Your Order. Add more, then send the updated quote to the counter.</span>`;
   $('quotebanner').style.display='block';$('regbanner').style.display='none';render();show('shop')}
+const DELIVERY_CODES=['210000041890','210000062162'];
+const hasDelivery=()=>Object.values(cart).some(l=>DELIVERY_CODES.includes(l.sku)||DELIVERY_CODES.includes(l.ean));
+function fillAddress(a){if(!a)return;
+  if(a.street)$('cstreet').value=a.street;if(a.apt)$('capt').value=a.apt;
+  if(a.city)$('ccity').value=a.city;if(a.state)$('cstate').value=a.state;
+  if(a.zip)$('czip').value=a.zip}
+function readAddress(){return {street:$('cstreet').value.trim(),apt:$('capt').value.trim(),
+  city:$('ccity').value.trim(),state:$('cstate').value.trim().toUpperCase(),zip:$('czip').value.trim()}}
 function toCheckout(){
   const lines=Object.values(cart),subtotal=lines.reduce((s,l)=>s+l.priceNum*l.qty,0),discAmt=discountAmount(subtotal);
   $('checkoutsummary').innerHTML=`<div class="subtotal"><span>Subtotal</span><span>${money(subtotal)}</span></div>`
     +(discount?`<div class="discrow"><span>${esc(discount.label)}</span><span>-${money(discAmt)}</span></div>`:'')
     +`<div class="total"><span>Total before tax</span><span>${money(Math.max(0,subtotal-discAmt))}</span></div>`
     +(lines.some(l=>l.priceAtCounter)?'<p class="taxnote">Delivery/setup service price is added at the counter.</p>':'');
-  if(mode==='quote'&&quote){$('cname').value=quote.customerName||'';$('cphone').value=$('qphone').value}
+  if(mode==='quote'&&quote){$('cname').value=quote.customerName||'';$('cphone').value=$('qphone').value;fillAddress(quote.address)}
+  $('addrnote').textContent=hasDelivery()?'Please enter the delivery address. Apartment is optional.':'Optional. Add it if you want delivery.';
   $('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter';
   show('checkout')}
 async function submitOrder(){
   const name=$('cname').value.trim(),phone=$('cphone').value.trim(),email=$('cemail').value.trim(),
-    note=$('cnote').value.trim(),wantEmail=$('want-email').checked,wantText=$('want-text').checked;
+    note=$('cnote').value.trim(),wantEmail=$('want-email').checked,wantText=$('want-text').checked,
+    address=readAddress();
   $('checkouterr').innerHTML='';
   if(!name||phone.replace(/\D/g,'').length<10){$('checkouterr').innerHTML='<div class="err">Please enter your name and cell phone number.</div>';return}
+  const addrStarted=address.street||address.city||address.state||address.zip;
+  if((hasDelivery()||addrStarted)&&(!address.street||!address.city||!address.state||!address.zip)){
+    $('checkouterr').innerHTML='<div class="err">Please enter the street address, city, state, and ZIP code for delivery. Apartment is optional.</div>';return}
+  if(address.zip&&!/^\d{5}(-\d{4})?$/.test(address.zip)){
+    $('checkouterr').innerHTML='<div class="err">Please check the ZIP code. Example: 11223.</div>';return}
   if(wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('checkouterr').innerHTML='<div class="err">Please enter your email, or uncheck Email me my quote.</div>';return}
   const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
     itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty,
@@ -420,7 +445,7 @@ async function submitOrder(){
   const slowTimer=setTimeout(()=>{if($('send').disabled)$('send').textContent='Still saving… please do not tap again'},8000);
   try{
     const action=mode==='quote'?'update-quote':'create-quote';
-    const d=await api(action,{name,phone,email,note,wantEmail,wantText,items,
+    const d=await api(action,{name,phone,email,address,note,wantEmail,wantText,items,
       discountToken:discount?discount.token:undefined,
       mode,registryCode:mode==='registry'?registry.short_code:undefined,
       quoteNumber:mode==='quote'?quote.quoteNumber:undefined});

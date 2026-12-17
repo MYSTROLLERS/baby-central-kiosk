@@ -356,9 +356,87 @@ async function findCustomerByPhone(phone: string): Promise<any | null> {
   }
   return null;
 }
-async function findOrCreateCustomer(name: string, phone: string, email: string): Promise<string> {
+// ---------- delivery address (Mike Dec 17 2026) ----------
+// Checkout fields: street, apt, city, state, ZIP. Required (apt always
+// optional) only when a delivery service is in the cart; optional
+// otherwise, but a started address must be complete so a half address
+// never overwrites a good one. Lightspeed R-Series Customer docs
+// (developers.lightspeedhq.com/retail/endpoints/Customer/, checked
+// Dec 17 2026): address lives at Contact.Addresses.ContactAddress with
+// address1/address2/city/state/stateCode/zip/country/countryCode;
+// PUT Customer/{id}.json updates it. Existing customers are merged
+// field-by-field: a blank kiosk field never blanks a saved value.
+type Address = { street: string; apt: string; city: string; state: string; zip: string };
+const DELIVERY_CODES = ["210000041890", "210000062162"];
+const emptyAddress = (): Address => ({ street: "", apt: "", city: "", state: "", zip: "" });
+function parseAddress(raw: any): Address {
+  const a = raw && typeof raw === "object" ? raw : {};
+  return {
+    street: clean(a.street ?? a.address1, 160), apt: clean(a.apt ?? a.address2, 80),
+    city: clean(a.city, 80), state: clean(a.state, 40).toUpperCase(), zip: clean(a.zip, 10),
+  };
+}
+const addressStarted = (a: Address) => !!(a.street || a.city || a.state || a.zip);
+const addressComplete = (a: Address) => !!(a.street && a.city && a.state && a.zip);
+const hasDeliveryItem = (items: any[]) => items.some((i) =>
+  [i.sku, i.ean, i.upc].some((c) => DELIVERY_CODES.includes(clean(c, 80))));
+// Returns an error message, or "" when the address may be used.
+function addressError(a: Address, items: any[]): string {
+  if ((hasDeliveryItem(items) || addressStarted(a)) && !addressComplete(a))
+    return "Please enter the street address, city, state, and ZIP code for delivery. Apartment is optional.";
+  if (a.zip && !/^\d{5}(-\d{4})?$/.test(a.zip))
+    return "Please check the ZIP code. Example: 11223.";
+  return "";
+}
+const addressLine = (a: Address) => addressStarted(a)
+  ? [a.street, a.apt, [a.city, a.state].filter(Boolean).join(", "), a.zip].filter(Boolean).join(", ")
+  : "";
+function contactAddress(a: Address, existing: any = {}) {
+  const pick = (v: string, old: any) => v || clean(old, 160);
+  const state = pick(a.state, existing.state);
+  return {
+    address1: pick(a.street, existing.address1), address2: pick(a.apt, existing.address2),
+    city: pick(a.city, existing.city), state,
+    stateCode: state.length === 2 ? state : clean(existing.stateCode, 10),
+    zip: pick(a.zip, existing.zip),
+    country: clean(existing.country, 60) || "USA",
+    countryCode: clean(existing.countryCode, 10) || "US",
+  };
+}
+async function customerAddress(customerID: string): Promise<Address> {
+  if (!customerID) return emptyAddress();
+  const d = await ls(`Customer/${customerID}.json?load_relations=["Contact"]`,
+    {}, "customer-address-read").catch(() => null);
+  const ca = asArray(d?.Customer?.Contact?.Addresses?.ContactAddress)[0] ?? {};
+  return parseAddress(ca);
+}
+// Save a non-blank address onto the Lightspeed customer. Failure never
+// loses the quote: returns false, caller warns staff; the address is
+// still on the quote notes + kiosk_quotes row.
+async function saveCustomerAddress(customerID: string, a: Address): Promise<boolean> {
+  if (!customerID || !addressStarted(a)) return true;
+  try {
+    const d = await ls(`Customer/${customerID}.json?load_relations=["Contact"]`,
+      {}, "customer-address-read");
+    const existing = asArray(d?.Customer?.Contact?.Addresses?.ContactAddress)[0] ?? {};
+    await ls(`Customer/${customerID}.json`, {
+      method: "PUT",
+      body: JSON.stringify({ Contact: { Addresses: { ContactAddress: contactAddress(a, existing) } } }),
+    }, "customer-address-update");
+    return true;
+  } catch (e) {
+    console.error("kiosk-quote stage=customer-address-update failed",
+      e instanceof LsError ? `status=${e.status} message=${e.lsMessage}` : String(e).slice(0, 200));
+    return false;
+  }
+}
+async function findOrCreateCustomer(name: string, phone: string, email: string,
+    address: Address = emptyAddress()): Promise<{ customerID: string; addressSaved: boolean }> {
   const existing = await findCustomerByPhone(phone);
-  if (existing) return String(existing.customerID);
+  if (existing) {
+    const customerID = String(existing.customerID);
+    return { customerID, addressSaved: await saveCustomerAddress(customerID, address) };
+  }
   const [first, ...rest] = name.split(/\s+/);
   const created = await ls("Customer.json", {
     method: "POST",
@@ -367,10 +445,12 @@ async function findOrCreateCustomer(name: string, phone: string, email: string):
       Contact: {
         ...(email ? { Emails: { ContactEmail: [{ address: email, useType: "Primary" }] } } : {}),
         Phones: { ContactPhone: [{ number: phone, useType: "Mobile" }] },
+        ...(addressStarted(address)
+          ? { Addresses: { ContactAddress: contactAddress(address) } } : {}),
       },
     }),
-  });
-  return String(created.Customer.customerID);
+  }, "customer-create");
+  return { customerID: String(created.Customer.customerID), addressSaved: true };
 }
 
 // ---------- item mapping: variant sku/ean -> Retail itemID ----------
@@ -644,7 +724,7 @@ async function createUncompletedSale(customerID: string, lines: any[],
 
 // ---------- email via Resend ----------
 async function emailQuote(to: string, name: string, quoteNumber: string, items: any[], totalNote: string,
-    discount: Discount | null = null, discountApplied = 0) {
+    discount: Discount | null = null, discountApplied = 0, address: Address = emptyAddress()) {
   if (!RESEND_API_KEY || !isEmail(to)) return false;
   const rows = items.map((i) => `<tr><td>${clean(i.name, 140)}</td><td>× ${i.qty}</td></tr>`).join("");
   const r = await fetchTimeout("https://api.resend.com/emails", {
@@ -656,6 +736,7 @@ async function emailQuote(to: string, name: string, quoteNumber: string, items: 
       html: `<p>Hi ${clean(name, 80)},</p><p>Here is your Baby Central quote <b>#${quoteNumber}</b>:</p>
         <table>${rows}</table>
         ${discount && discountApplied > 0 ? `<p>Staff discount (${discountLabel(discount)}): -$${discountApplied.toFixed(2)}</p>` : ""}
+        ${addressLine(address) ? `<p>Delivery address: ${clean(addressLine(address), 300)}</p>` : ""}
         <p>${totalNote}</p>
         <p>Pay at the counter — give your name or quote number.<br>
         Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</p>`,
@@ -677,6 +758,9 @@ async function createQuote(req: Request, b: any, ip: string) {
   const items = Array.isArray(b.items) ? b.items : [];
   if (!name || phone.length !== 10 || !items.length) return fail(req, "Please enter your name, cell phone, and at least one item.");
   if (b.wantEmail && !isEmail(email)) return fail(req, "Please enter your email, or uncheck Email me my quote.");
+  const address = parseAddress(b.address);
+  const addrErr = addressError(address, items);
+  if (addrErr) return fail(req, addrErr);
   const [cRlIp, cRlPhone] = await Promise.all([rateLimited(`create:${ip}`, 30), rateLimited(`create:${phone}`, 10)]);
   if (cRlIp || cRlPhone)
     return fail(req, "Too many orders from this kiosk. Please ask us at the counter.", 429);
@@ -693,6 +777,7 @@ async function createQuote(req: Request, b: any, ip: string) {
     // Record pending registry purchase for staff-confirm step.
     b._registry = reg;
   }
+  if (addressLine(address)) notes += ` · Delivery address: ${addressLine(address)}`;
   if (b.wantText) notes += " · Text quote via Ikeono";
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
   let discount: Discount | null = null;
@@ -704,7 +789,7 @@ async function createQuote(req: Request, b: any, ip: string) {
 
   const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us and we will add them for you.");
-  const customerID = await findOrCreateCustomer(name, phone, email);
+  const { customerID, addressSaved } = await findOrCreateCustomer(name, phone, email, address);
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   const q = await ls("Quote.json", {
@@ -721,13 +806,24 @@ async function createQuote(req: Request, b: any, ip: string) {
     want_text: !!b.wantText, want_email: !!b.wantEmail, notes,
     discount_type: discount?.type ?? null, discount_value: discount?.value ?? null,
     discount_amount: discount ? discountApplied : null,
+    address_street: address.street || null, address_apt: address.apt || null,
+    address_city: address.city || null, address_state: address.state || null,
+    address_zip: address.zip || null,
   };
-  const { error: insErr } = await db.from("kiosk_quotes").insert(quoteRow);
-  if (insErr) { // discount columns not migrated yet: keep the quote row
+  // Optional columns (discount/address) may not be migrated yet: strip
+  // address columns first, then discount, so the quote row always lands.
+  let insErr = (await db.from("kiosk_quotes").insert(quoteRow)).error;
+  if (insErr) {
     logDbError("kiosk_quotes insert", insErr);
-    delete quoteRow.discount_type; delete quoteRow.discount_value; delete quoteRow.discount_amount;
-    const { error: retryErr } = await db.from("kiosk_quotes").insert(quoteRow);
-    logDbError("kiosk_quotes insert retry", retryErr);
+    for (const k of ["address_street", "address_apt", "address_city", "address_state", "address_zip"])
+      delete quoteRow[k];
+    insErr = (await db.from("kiosk_quotes").insert(quoteRow)).error;
+    if (insErr) {
+      logDbError("kiosk_quotes insert retry", insErr);
+      delete quoteRow.discount_type; delete quoteRow.discount_value; delete quoteRow.discount_amount;
+      logDbError("kiosk_quotes insert retry2",
+        (await db.from("kiosk_quotes").insert(quoteRow)).error);
+    }
   }
   await Promise.all([
     audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode,
@@ -737,8 +833,9 @@ async function createQuote(req: Request, b: any, ip: string) {
   let emailed = false;
   if (b.wantEmail) emailed = await emailQuote(email, name, quoteNumber, items,
     "Tax is calculated at the counter. Baby gear delivered & assembled FREE; furniture delivery & assembly $149.",
-    discount, discountApplied);
+    discount, discountApplied, address);
   const warnings = [
+    !addressSaved ? "Delivery address is on your quote — staff: please check it on the customer record at the counter." : "",
     unmapped.length ? `Please ask at the counter about: ${unmapped.join(", ")}` : "",
     discountWarning || (discount && discountApplied <= 0 ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : ""),
   ].filter(Boolean);
@@ -780,9 +877,12 @@ async function findQuote(req: Request, b: any, ip: string) {
   if (row) {
     const d = await ls(`Quote/${row.quote_id}.json`).catch(() => null);
     if (d?.Quote && !d.Quote.archived) {
-      const { items, customerName, discountApplied } = await loadQuoteSale(d.Quote);
+      const { items, customerName, discountApplied, customerID } = await loadQuoteSale(d.Quote);
+      let address = parseAddress({ street: row.address_street, apt: row.address_apt,
+        city: row.address_city, state: row.address_state, zip: row.address_zip });
+      if (!addressStarted(address)) address = await customerAddress(customerID || row.customer_id);
       return json(req, { quote: { quoteNumber: String(d.Quote.quoteID),
-        customerName: customerName || row.customer_name, items, discountApplied } });
+        customerName: customerName || row.customer_name, items, discountApplied, address } });
     }
     if (qnum) return fail(req, NO_QUOTE, 404);
   }
@@ -804,7 +904,8 @@ async function findQuote(req: Request, b: any, ip: string) {
     for (const hit of batch) {
       if (hit && hit.customerID === String(customer.customerID))
         return json(req, { quote: { quoteNumber: String(hit.q.quoteID),
-          customerName: hit.customerName, items: hit.items, discountApplied: hit.discountApplied } });
+          customerName: hit.customerName, items: hit.items, discountApplied: hit.discountApplied,
+          address: await customerAddress(hit.customerID) } });
     }
     if (qnum) break;
   }
@@ -817,6 +918,18 @@ async function updateQuote(req: Request, b: any, ip: string) {
   if (phone.length !== 10 || !qnum || !items.length) return fail(req, NO_QUOTE, 404);
   if (await rateLimited(`update:${ip}`, 30)) return fail(req, "Too many tries. Please ask us at the counter.", 429);
   const row = await kioskQuoteRow(phone, qnum);
+  // Submitted address wins; blank fields fall back to the saved row so
+  // updating a quote never blanks a delivery address already on file.
+  const savedAddress = row ? parseAddress({ street: row.address_street, apt: row.address_apt,
+    city: row.address_city, state: row.address_state, zip: row.address_zip }) : emptyAddress();
+  const submitted = parseAddress(b.address);
+  const address: Address = {
+    street: submitted.street || savedAddress.street, apt: submitted.apt || savedAddress.apt,
+    city: submitted.city || savedAddress.city, state: submitted.state || savedAddress.state,
+    zip: submitted.zip || savedAddress.zip,
+  };
+  const addrErr = addressError(address, items);
+  if (addrErr) return fail(req, addrErr);
   const d = await ls(`Quote/${qnum}.json`).catch(() => null);
   if (!d?.Quote || d.Quote.archived) return fail(req, NO_QUOTE, 404);
   const { customerID } = await loadQuoteSale(d.Quote);
@@ -833,8 +946,11 @@ async function updateQuote(req: Request, b: any, ip: string) {
   const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us.");
   // Lightspeed: every quote modification gets a NEW saleID.
+  const addressSaved = await saveCustomerAddress(customerID, address);
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
   let notes = d.Quote.notes || "Kiosk order";
+  if (addressLine(address) && !notes.includes(addressLine(address)))
+    notes += ` · Delivery address: ${addressLine(address)}`;
   if (b.wantText && !notes.includes("Ikeono")) notes += " · Text quote via Ikeono";
   if (discount) notes += ` · ${discountLabel(discount)} (staff PIN)`;
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
@@ -843,23 +959,32 @@ async function updateQuote(req: Request, b: any, ip: string) {
     method: "PUT",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes }),
   }, "quote-update");
-  const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes };
+  const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes,
+    address_street: address.street || null, address_apt: address.apt || null,
+    address_city: address.city || null, address_state: address.state || null,
+    address_zip: address.zip || null };
   if (discount) { upd.discount_type = discount.type; upd.discount_value = discount.value;
     upd.discount_amount = discountApplied; }
-  const { error: updErr } = await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum);
+  let updErr = (await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum)).error;
   if (updErr) { logDbError("kiosk_quotes update", updErr);
-    delete upd.discount_type; delete upd.discount_value; delete upd.discount_amount;
-    await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum); }
+    for (const k of ["address_street", "address_apt", "address_city", "address_state", "address_zip"])
+      delete upd[k];
+    updErr = (await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum)).error;
+    if (updErr) { logDbError("kiosk_quotes update retry", updErr);
+      delete upd.discount_type; delete upd.discount_value; delete upd.discount_amount;
+      await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum); } }
   await audit("update-quote", `update:${ip}`, { quoteNumber: qnum,
     discount: discount ? { ...discount, applied: discountApplied } : null });
   let emailed = false;
   if (b.wantEmail && isEmail(clean(b.email, 200)))
     emailed = await emailQuote(clean(b.email, 200), clean(b.name, 120), qnum, items,
-      "Updated quote. Tax is calculated at the counter.", discount, discountApplied);
+      "Updated quote. Tax is calculated at the counter.", discount, discountApplied, address);
   return json(req, { quoteNumber: qnum, emailed, unmapped,
     discount: discount ? { ...discount, applied: discountApplied } : null,
-    warning: discountWarning || (discount && discountApplied <= 0
-      ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : undefined) });
+    warning: [discountWarning || (discount && discountApplied <= 0
+      ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : ""),
+      !addressSaved ? "Delivery address is on your quote — staff: please check it on the customer record at the counter." : ""]
+      .filter(Boolean).join(" ") || undefined });
 }
 
 async function staffConfirm(req: Request, b: any, ip: string) {
