@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baby Central — Order in Store</title>
+<script src="config.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+body{background:linear-gradient(160deg,#fdf3f7,#eef6fd 55%,#eefaf3);color:#234;min-height:100vh}
+header{display:flex;align-items:center;gap:18px;padding:18px 28px;background:rgba(255,255,255,.85);border-bottom:4px solid #f6c9da;position:sticky;top:0;z-index:5}
+header img{height:64px}header h1{font-size:34px}header p{color:#567;font-size:19px}
+.house{margin-left:auto;font-size:34px;background:#fff;border:3px solid #bcd8f0;border-radius:16px;padding:8px 18px;cursor:pointer}
+.view{display:none;padding:28px}.view.on{display:block}
+.choices{display:grid;grid-template-columns:1fr;gap:22px;max-width:900px;margin:30px auto}
+.choice{border:none;border-radius:28px;padding:38px;text-align:left;cursor:pointer;color:#234;box-shadow:0 8px 24px rgba(0,0,0,.08)}
+.choice .t{font-size:40px;font-weight:900;display:block}.choice .d{font-size:23px;color:#456;display:block;margin-top:8px;line-height:1.35}
+.c1{background:#ffe3ee}.c2{background:#dff2e4}.c3{background:#e7defa}
+.form{max-width:760px;margin:20px auto;background:#fff;border-radius:24px;padding:32px;box-shadow:0 8px 24px rgba(0,0,0,.07)}
+.form h2{font-size:34px;margin-bottom:10px}.form p{font-size:21px;color:#456;line-height:1.4}
+label{display:block;font-size:20px;font-weight:700;margin:20px 0 8px}
+input[type=text],input[type=tel],input[type=email]{width:100%;font-size:26px;padding:16px;border:3px solid #c9dcee;border-radius:16px}
+.big{width:100%;margin-top:26px;background:#e7548c;color:#fff;border:none;border-radius:20px;padding:22px;font-size:28px;font-weight:900;cursor:pointer}
+.big:disabled{background:#cbb}.back{background:none;border:none;font-size:22px;font-weight:800;color:#2a7ab8;cursor:pointer;margin-bottom:14px}
+.check{display:flex;gap:14px;align-items:center;font-size:23px;font-weight:700}.check input{width:32px;height:32px}
+.consent{font-size:17px;color:#678;margin-top:8px;line-height:1.4}
+.empty,.err{background:#fff3f3;border:3px solid #f0c9c9;border-radius:18px;padding:22px;font-size:22px;margin-top:20px}
+.banner{background:#eef7ff;border:3px solid #bcd8f0;border-radius:18px;padding:18px 24px;font-size:24px;margin-bottom:18px}
+.banner.purple{background:#f1eafd;border-color:#cdbcf0}
+main.shop{display:grid;grid-template-columns:1fr 380px;gap:22px;align-items:start}
+.searchrow{display:flex;gap:14px}.searchrow input{flex:1}
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.chip{border:3px solid #bcd8f0;background:#fff;border-radius:999px;padding:10px 20px;font-size:20px;font-weight:800;cursor:pointer}
+.chip.on{background:#2a7ab8;color:#fff;border-color:#2a7ab8}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px}
+.card{background:#fff;border-radius:20px;padding:16px;box-shadow:0 4px 14px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:8px}
+.card img{width:100%;height:190px;object-fit:contain;background:#fafafa;border-radius:12px}
+.card .n{font-size:19px;font-weight:700;line-height:1.3;flex:1}.card .b{color:#789;font-size:16px}
+.card .p{font-size:24px;font-weight:900}.stock{font-size:16px;color:#a60;font-weight:700}
+.add{background:#2a9d6e;color:#fff;border:none;border-radius:14px;padding:14px;font-size:20px;font-weight:900;cursor:pointer}
+.purchased{font-size:20px;font-weight:800;color:#2a9d6e}
+aside.cart{background:#fff;border-radius:22px;padding:24px;position:sticky;top:120px;box-shadow:0 8px 24px rgba(0,0,0,.07)}
+aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #eef}
+.line .n{flex:1;font-size:18px;font-weight:700}.qty{display:flex;align-items:center;gap:8px}
+.qty button{width:40px;height:40px;border-radius:12px;border:3px solid #bcd8f0;background:#fff;font-size:22px;font-weight:900;cursor:pointer}
+.total{display:flex;justify-content:space-between;font-size:27px;font-weight:900;margin-top:16px}
+.taxnote{color:#678;font-size:17px;margin-top:6px}
+.done{text-align:center}.ordno{font-size:52px;font-weight:900;color:#e7548c;margin:22px 0}
+.reghit{display:block;width:100%;text-align:left;background:#eefaf3;border:3px solid #a9dcc0;border-radius:18px;padding:20px;font-size:24px;font-weight:800;cursor:pointer;margin-top:14px}
+@media(orientation:portrait){main.shop{grid-template-columns:1fr}aside.cart{position:static;order:-1}}
+@media(min-width:1100px){.choices{grid-template-columns:1fr 1fr 1fr;max-width:1500px}.choice .t{font-size:34px}}
+</style></head><body>
+<header><img src="logo.png" alt="Baby Central"><div><h1>Order in Store</h1><p>Pick your items, pay at the counter</p></div>
+<button class="house" onclick="resetAll()" aria-label="Home">&#127968;</button></header>
+
+<section id="v-start" class="view on"><div class="choices">
+<button class="choice c1" onclick="startShop()"><span class="t">&#128722; Shop / Order Items</span><span class="d">Search our store, add items, send your order to the counter and pay there.</span></button>
+<button class="choice c2" onclick="show('regsearch')"><span class="t">&#127873; Buy From a Registry</span><span class="d">Find a baby registry, pick a gift, pay at the counter. We mark it purchased.</span></button>
+<button class="choice c3" onclick="show('quotesearch')"><span class="t">&#128269; Find My Quote</span><span class="d">Already have a quote? See it, add more items, then pay at the counter.</span></button>
+</div></section>
+
+<section id="v-quotesearch" class="view"><div class="form">
+<button class="back" onclick="show('start')">&larr; Back</button>
+<h2>Find My Quote</h2><p>Enter the cell phone number on the quote. If you have your quote number, add it too. For privacy, we cannot look up quotes by name alone.</p>
+<label>Cell phone number</label><input id="qphone" type="tel" inputmode="tel" placeholder="(718) 555-1234">
+<label>Quote number (if you have it)</label><input id="qnum" type="text" placeholder="Example: 1042">
+<button class="big" onclick="findQuote()">Find My Quote</button>
+<div id="quoteerr"></div></div></section>
+
+<section id="v-quoteview" class="view"><div class="form" style="max-width:900px">
+<button class="back" onclick="show('quotesearch')">&larr; Back</button>
+<h2>Your Quote</h2><p id="quotehead"></p><div id="quoteitems"></div>
+<div class="total"><span>Total before tax</span><span id="quotetotal"></span></div>
+<p class="taxnote">Tax is calculated at the counter.</p>
+<button class="big" onclick="addToQuote()">Add More Items</button>
+<p style="margin-top:18px">Ready to pay now? Just go to the counter and give your name or quote number.</p>
+</div></section>
+
+<section id="v-regsearch" class="view"><div class="form">
+<button class="back" onclick="show('start')">&larr; Back</button>
+<h2>Find a Registry</h2><p>Type the parent's first and last name, or the registry code.</p>
+<label>Parent first name</label><input id="regfirst" type="text">
+<label>Parent last name</label><input id="reglast" type="text">
+<label>Or registry code</label><input id="regcode" type="text" placeholder="Example: 5VCNJV">
+<button class="big" onclick="findReg()">Find Registry</button>
+<div id="regresults"></div></div></section>
+
+<section id="v-shop" class="view">
+<div class="banner" id="regbanner" style="display:none"></div>
+<div class="banner purple" id="quotebanner" style="display:none"></div>
+<main class="shop"><div>
+<div class="searchrow"><input id="search" type="text" placeholder="Search strollers, cribs, brands..." oninput="render()"></div>
+<div class="chips" id="chips"></div>
+<div class="grid" id="grid"></div>
+<div id="more"></div>
+</div>
+<aside class="cart"><h3>Your Order</h3><div id="cartlines"></div>
+<div class="total"><span>Total</span><span id="carttotal">$0.00</span></div>
+<p class="taxnote">Tax calculated at the counter. Baby gear delivered &amp; assembled FREE. Furniture delivery &amp; assembly $149.</p>
+<button class="big" id="to-checkout" disabled onclick="toCheckout()">Continue</button></aside></main></section>
+
+<section id="v-checkout" class="view"><div class="form">
+<button class="back" onclick="show('shop')">&larr; Back to items</button>
+<h2>Almost done</h2><p>We save your order as a quote under your name. Then please go to the counter to pay.</p>
+<label>Your name</label><input id="cname" type="text" autocomplete="off">
+<label>Cell phone number</label><input id="cphone" type="tel" inputmode="tel">
+<label>Email (optional)</label><input id="cemail" type="email">
+<label>Note for us (optional, example: color)</label><input id="cnote" type="text">
+<label class="check"><input id="want-email" type="checkbox"> Email me my quote</label>
+<label class="check"><input id="want-text" type="checkbox"> Text me my quote</label>
+<div class="consent">By checking Text me, you agree Baby Central may text this quote to your cell phone. Message rates may apply. Reply STOP to opt out.</div>
+<div id="checkouterr"></div>
+<button class="big" id="send" onclick="submitOrder()">Send Order to Counter</button>
+</div></section>
+
+<section id="v-done" class="view"><div class="form done">
+<h2>Order sent!</h2><div class="ordno" id="ordno"></div>
+<p id="done-text"></p>
+<button class="big" onclick="resetAll()">Done</button>
+</div></section>
+
+<script>
+const CFG=window.KIOSK_CONFIG||{};
+let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
+const $=id=>document.getElementById(id);
+const money=n=>'$'+Number(n||0).toFixed(2);
+const priceNum=p=>parseFloat(String(p||'').replace(/[^0-9.]/g,''))||0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const keyOf=p=>p.url||('item:'+p.itemID);
+async function api(action,body){
+  if(!CFG.apiBase) throw new Error('Ordering is not connected yet. Please ask us at the counter.');
+  const r=await fetch(CFG.apiBase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.error) throw new Error(d.error||'Something went wrong. Please ask us at the counter.');
+  return d;
+}
+function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remove('on'));$('v-'+v).classList.add('on');window.scrollTo(0,0);armIdle()}
+function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
+['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
+function resetAll(){cart={};mode='shop';registry=null;quote=null;$('search').value='';
+  ['cname','cphone','cemail','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
+  $('want-email').checked=$('want-text').checked=false;
+  $('regbanner').style.display=$('quotebanner').style.display='none';
+  $('regresults').innerHTML=$('quoteerr').innerHTML=$('checkouterr').innerHTML='';
+  cat='All';renderChips();render();show('start')}
+async function loadCatalog(){
+  try{PRODUCTS=await(await fetch(CFG.productsUrl||'products.json')).json()}
+  catch(e){PRODUCTS=[]}
+  renderChips();render();
+}
+const CATS=['All','Strollers','Furniture','Gear','Nursery','Feeding & Nursing','Toys','Accessories'];
+function renderChips(){$('chips').innerHTML=CATS.map(c=>`<button class="chip ${cat===c?'on':''}" onclick="cat='${c}';renderChips();render()">${c}</button>`).join('')}
+function visibleProducts(){
+  if(mode==='registry'&&registry) return registry.items;
+  const q=$('search').value.trim().toLowerCase();
+  let list=PRODUCTS;
+  if(cat!=='All') list=list.filter(p=>(p.type||'').includes(cat));
+  if(q){const words=q.split(/\s+/);list=list.filter(p=>{const h=(p.name+' '+p.brand+' '+p.type).toLowerCase();return words.every(w=>h.includes(w))})}
+  return list;
+}
+function render(){
+  const list=visibleProducts(),shown=list.slice(0,60);
+  $('grid').innerHTML=shown.map(p=>{
+    const k=keyOf(p),inCart=cart[k]?.qty||0;
+    const bought=mode==='registry'&&p.purchased;
+    return `<div class="card"><img src="${esc(p.image_url||p.image||'')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    <div class="b">${esc(p.brand||'')}</div><div class="n">${esc(p.name)}</div>
+    <div class="p">${esc(p.price||money(p.priceNum))}</div>
+    ${p.stock===0?'<div class="stock">May need to be ordered — ask us</div>':''}
+    ${bought?`<div class="purchased">&#10003; Purchased${p.by?' by '+esc(p.by):''}</div>`
+      :`<button class="add" onclick="addItem('${esc(k)}')">${mode==='registry'?'Buy This Gift':'Add to Order'}${inCart?' ('+inCart+' in order)':''}</button>`}
+    </div>`}).join('')||'<div class="empty">No items found. Try another search, or ask us at the counter.</div>';
+  $('more').innerHTML=list.length>60?`<p class="taxnote" style="margin-top:16px;font-size:20px">Showing first 60 of ${list.length}. Search to narrow it down.</p>`:'';
+  const lines=Object.values(cart);
+  $('cartlines').innerHTML=lines.length?lines.map(l=>`<div class="line"><span class="n">${esc(l.name)}<br>${money(l.priceNum)}</span>
+    <span class="qty"><button onclick="chg('${esc(keyOf(l))}',-1)">−</button><b>${l.qty}</b><button onclick="chg('${esc(keyOf(l))}',1)">+</button></span></div>`).join('')
+    :'<p class="taxnote">Nothing added yet.</p>';
+  $('carttotal').textContent=money(lines.reduce((s,l)=>s+l.priceNum*l.qty,0));
+  $('to-checkout').disabled=!lines.length;
+}
+function findProduct(k){
+  if(mode==='registry'&&registry){const p=registry.items.find(x=>keyOf(x)===k);if(p)return p}
+  if(quote){const p=quote.items.find(x=>keyOf(x)===k);if(p)return p}
+  return PRODUCTS.find(x=>keyOf(x)===k);
+}
+function addItem(k){const p=findProduct(k);if(!p)return;
+  if(!cart[k])cart[k]={...p,priceNum:priceNum(p.price??p.priceNum),qty:0};
+  cart[k].qty++;render()}
+function chg(k,d){if(!cart[k])return;cart[k].qty+=d;if(cart[k].qty<=0)delete cart[k];render()}
+function startShop(){mode='shop';registry=null;quote=null;cart={};
+  $('regbanner').style.display=$('quotebanner').style.display='none';render();show('shop')}
+async function findReg(){
+  const first=$('regfirst').value.trim(),last=$('reglast').value.trim(),code=$('regcode').value.trim();
+  $('regresults').innerHTML='<p style="margin-top:18px;font-size:21px">Searching…</p>';
+  try{
+    const d=await api('registry-search',{first,last,code});
+    if(!d.registries?.length){$('regresults').innerHTML='<div class="empty">No registry found. Check the name or code, or ask us at the counter.</div>';return}
+    $('regresults').innerHTML=d.registries.map(r=>`<button class="reghit" onclick="openReg('${esc(r.short_code)}')">${esc(r.parents)}<br><span style="font-size:19px;color:#567">Code ${esc(r.short_code)}${r.due_date?' · Due '+esc(r.due_date):''} · ${r.needed_qty??''} gifts still needed</span></button>`).join('');
+  }catch(e){$('regresults').innerHTML=`<div class="err">${esc(e.message)}</div>`}
+}
+async function openReg(code){
+  try{
+    const d=await api('registry-get',{code});
+    registry=d.registry;mode='registry';quote=null;cart={};
+    registry.items=(registry.items||[]).map(it=>({...it,url:it.link||it.url||('registry:'+it.id),
+      image_url:it.image||it.image_url||'',price:typeof it.price==='number'?money(it.price):it.price}));
+    $('regbanner').innerHTML=`<b>Registry for ${esc(registry.parents)}</b> (code ${esc(registry.short_code)})<br>
+      <span style="font-size:20px;color:#567">Pick gifts, send to the counter, pay there. After you pay we mark them purchased.</span>`;
+    $('regbanner').style.display='block';$('quotebanner').style.display='none';
+    render();show('shop');
+  }catch(e){$('regresults').innerHTML=`<div class="err">${esc(e.message)}</div>`}
+}
+async function findQuote(){
+  const phone=$('qphone').value.trim(),quoteNumber=$('qnum').value.trim();
+  $('quoteerr').innerHTML='';
+  try{
+    const d=await api('find-quote',{phone,quoteNumber});
+    quote=d.quote;mode='quote';
+    quote.items=quote.items.map(it=>({...it,url:it.url||('item:'+it.itemID),priceNum:it.priceNum??priceNum(it.price)}));
+    $('quotehead').innerHTML=`Quote <b>#${esc(quote.quoteNumber)}</b> · Saved at Baby Central under ${esc(quote.customerName||'your name')}`;
+    $('quoteitems').innerHTML=quote.items.map(it=>`<div class="line"><span class="n">${esc(it.name)} × ${it.qty}</span><b>${money(it.priceNum*it.qty)}</b></div>`).join('');
+    $('quotetotal').textContent=money(quote.items.reduce((s,it)=>s+it.priceNum*it.qty,0));
+    show('quoteview');
+  }catch(e){$('quoteerr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
+}
+function addToQuote(){mode='quote';cart={};
+  quote.items.forEach(it=>{cart[keyOf(it)]={...it,qty:it.qty}});
+  $('quotebanner').innerHTML=`<b>Adding to your quote #${esc(quote.quoteNumber)}</b><br>
+    <span style="font-size:20px;color:#567">Your saved items are already in Your Order. Add more, then send the updated quote to the counter.</span>`;
+  $('quotebanner').style.display='block';$('regbanner').style.display='none';render();show('shop')}
+function toCheckout(){
+  if(mode==='quote'&&quote){$('cname').value=quote.customerName||'';$('cphone').value=$('qphone').value}
+  $('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter';
+  show('checkout')}
+async function submitOrder(){
+  const name=$('cname').value.trim(),phone=$('cphone').value.trim(),email=$('cemail').value.trim(),
+    note=$('cnote').value.trim(),wantEmail=$('want-email').checked,wantText=$('want-text').checked;
+  $('checkouterr').innerHTML='';
+  if(!name||phone.replace(/\D/g,'').length<10){$('checkouterr').innerHTML='<div class="err">Please enter your name and cell phone number.</div>';return}
+  if(wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('checkouterr').innerHTML='<div class="err">Please enter your email, or uncheck Email me my quote.</div>';return}
+  const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
+    itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty}));
+  $('send').disabled=true;$('send').textContent='Sending…';
+  try{
+    const action=mode==='quote'?'update-quote':'create-quote';
+    const d=await api(action,{name,phone,email,note,wantEmail,wantText,items,
+      mode,registryCode:mode==='registry'?registry.short_code:undefined,
+      quoteNumber:mode==='quote'?quote.quoteNumber:undefined});
+    $('ordno').textContent='Quote #'+d.quoteNumber;
+    let extra='';
+    if(d.emailed)extra+='<br>Your quote was sent to your email.';
+    if(wantText)extra+='<br>We will text your quote to your cell phone.';
+    $('done-text').innerHTML=(mode==='quote'
+      ?'Quote updated and sent to the counter.<br>Please go to the counter and give your name or quote number. We will open your updated quote and you pay there.'
+      :mode==='registry'
+      ?'Order sent to the counter as a quote under your name.<br>Please go to the counter and give your name. After you pay, we mark these gifts purchased on the registry so nobody buys them twice.'
+      :'Order sent to the counter as a quote under your name.<br>Please go to the counter and give your name. We will open your quote and you pay there.')+extra;
+    show('done');
+    setTimeout(resetAll,(CFG.doneResetSeconds||30)*1000);
+  }catch(e){$('checkouterr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
+  finally{$('send').disabled=false;$('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter'}
+}
+loadCatalog();armIdle();
+</script></body></html>
