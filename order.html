@@ -50,12 +50,25 @@ main.shop{display:grid;grid-template-columns:1fr 380px;gap:22px;align-items:star
 .card .p{font-size:24px;font-weight:900}.stock{font-size:16px;color:#a60;font-weight:700}
 .add{background:#2a9d6e;color:#fff;border:none;border-radius:14px;padding:14px;font-size:20px;font-weight:900;cursor:pointer}
 .purchased{font-size:20px;font-weight:800;color:#2a9d6e}
-aside.cart{background:#fff;border-radius:22px;padding:24px;position:sticky;top:120px;box-shadow:0 8px 24px rgba(0,0,0,.07)}
-aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #eef}
-.line .n{flex:1;font-size:18px;font-weight:700}.qty{display:flex;align-items:center;gap:8px}
-.qty button{width:40px;height:40px;border-radius:12px;border:3px solid #bcd8f0;background:#fff;font-size:22px;font-weight:900;cursor:pointer}
-.total{display:flex;justify-content:space-between;font-size:27px;font-weight:900;margin-top:16px}
-.taxnote{color:#678;font-size:17px;margin-top:6px}
+/* Cart panel (Mike Dec 17 2026 video: Continue cut off on landscape
+   register monitor, hard to get to bottom). Panel never taller than the
+   screen: item lines scroll INSIDE the panel, Total + Continue stay
+   pinned at the panel bottom, always visible. */
+aside.cart{background:#fff;border-radius:22px;padding:20px 22px;position:sticky;top:116px;box-shadow:0 8px 24px rgba(0,0,0,.07);display:flex;flex-direction:column;max-height:calc(100dvh - 144px)}
+aside.cart h3{font-size:26px;margin-bottom:8px;flex:none}
+#cartlines{overflow-y:auto;min-height:0;flex:1 1 auto;padding-right:4px;scrollbar-width:thin}
+.cartfoot{flex:none;border-top:2px solid #eef;margin-top:8px;padding-top:4px;background:#fff}
+.line{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #eef}
+.line .n{flex:1;font-size:16px;font-weight:700;line-height:1.25}.qty{display:flex;align-items:center;gap:6px;font-size:16px}
+.qty button{width:34px;height:34px;border-radius:10px;border:3px solid #bcd8f0;background:#fff;font-size:20px;font-weight:900;cursor:pointer;padding:0}
+.total{display:flex;justify-content:space-between;font-size:26px;font-weight:900;margin-top:12px}
+.taxnote{color:#678;font-size:15px;margin-top:4px;line-height:1.35}
+.cartfoot .staffbtn{margin-top:10px;padding:12px;font-size:19px}
+.cartfoot .big{margin-top:14px;padding:18px;font-size:26px}
+/* Checkout: Send button pinned to bottom of screen while form scrolls */
+#v-checkout .form{padding-bottom:28px}
+#send{position:sticky;bottom:14px;box-shadow:0 10px 28px rgba(231,84,140,.4);z-index:3}
+#pickadd{position:sticky;bottom:10px;box-shadow:0 10px 28px rgba(231,84,140,.4)}
 .done{text-align:center}.ordno{font-size:52px;font-weight:900;color:#e7548c;margin:22px 0}
 .reghit{display:block;width:100%;text-align:left;background:#eefaf3;border:3px solid #a9dcc0;border-radius:18px;padding:20px;font-size:24px;font-weight:800;cursor:pointer;margin-top:14px}
 .overlay{display:none;position:fixed;inset:0;background:rgba(20,40,60,.55);z-index:20;padding:24px;overflow:auto}
@@ -69,7 +82,19 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 .vopt .vp{display:block;font-size:23px;font-weight:900;margin-top:6px}
 .vopt .vs{display:block;font-size:16px;color:#a60;font-weight:700;margin-top:4px}
 .card{cursor:pointer}
-@media(orientation:portrait){main.shop{grid-template-columns:1fr}aside.cart{position:static;order:-1}}
+@media(orientation:portrait){main.shop{grid-template-columns:1fr}
+ /* Portrait: cart pinned under header at top, capped height, lines scroll
+    inside, Total + Continue always visible while products scroll below. */
+ aside.cart{order:-1;top:112px;z-index:4;max-height:48dvh}}
+/* Short landscape screens (register monitor): smaller header + padding so
+   more of the shop and cart fit without scrolling. */
+@media(orientation:landscape) and (max-height:850px){
+ header{padding:10px 24px}header img{height:44px}header h1{font-size:26px}header p{font-size:16px}
+ .house{font-size:26px;padding:5px 14px}
+ .view{padding:18px 24px}
+ aside.cart{top:84px;max-height:calc(100dvh - 102px);padding:16px 20px}
+ .card img{height:140px}
+}
 @media(min-width:1100px){.choices{grid-template-columns:1fr 1fr 1fr;max-width:1500px}.choice .t{font-size:34px}}
 </style></head><body>
 <header><img src="logo.png" alt="Baby Central"><div><h1>Order in Store</h1><p>Pick your items, pay at the counter</p></div>
@@ -118,11 +143,13 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <div id="more"></div>
 </div>
 <aside class="cart"><h3>Your Order</h3><div id="cartlines"></div>
+<div class="cartfoot">
 <div id="cartdiscount"></div>
 <button class="staffbtn" id="staff-discount-btn" onclick="openDiscount()">Staff discount (PIN needed)</button>
 <div class="total"><span>Total</span><span id="carttotal">$0.00</span></div>
 <p class="taxnote">Tax calculated at the counter. Baby gear delivered &amp; assembled FREE. Furniture delivery &amp; assembly $149.</p>
-<button class="big" id="to-checkout" disabled onclick="toCheckout()">Continue</button></aside></main></section>
+<button class="big" id="to-checkout" disabled onclick="toCheckout()">Continue</button>
+</div></aside></main></section>
 
 <section id="v-checkout" class="view"><div class="form">
 <button class="back" onclick="show('shop')">&larr; Back to items</button>
