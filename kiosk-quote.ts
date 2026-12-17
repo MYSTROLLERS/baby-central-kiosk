@@ -22,7 +22,27 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const SUPABASE_URL = env("SUPABASE_URL");
-const SERVICE_KEY = env("SUPABASE_SERVICE_ROLE_KEY");
+// Supabase new key system (docs: migrating-to-new-api-keys, Dec 2026):
+// SUPABASE_SECRET_KEYS is a JSON object keyed by key name, e.g.
+// {"default":"sb_secret_..."}. Legacy SUPABASE_SERVICE_ROLE_KEY is a plain
+// JWT string and may be empty/deactivated on new-key projects — that was
+// the Dec 17 2026 OAuth failure: DB writes silently failed, state row
+// never persisted, callback state check always failed. Prefer the new
+// secret key, fall back to legacy. Never log key values, only the source.
+function resolveServiceKey(): { key: string; source: string } {
+  const raw = env("SUPABASE_SECRET_KEYS");
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const named = parsed?.default ?? Object.values(parsed ?? {})[0];
+      if (typeof named === "string" && named) return { key: named, source: "SUPABASE_SECRET_KEYS" };
+    } catch { console.error("kiosk-quote env SUPABASE_SECRET_KEYS is not valid JSON"); }
+  }
+  const legacy = env("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return { key: legacy, source: "SUPABASE_SERVICE_ROLE_KEY" };
+  return { key: "", source: "none" };
+}
+const { key: SERVICE_KEY, source: SERVICE_KEY_SOURCE } = resolveServiceKey();
 const LS_CLIENT_ID = env("LIGHTSPEED_CLIENT_ID");
 const LS_CLIENT_SECRET = env("LIGHTSPEED_CLIENT_SECRET");
 const LS_ACCOUNT_ID = env("LIGHTSPEED_ACCOUNT_ID");
@@ -40,7 +60,25 @@ const ALLOWED_ORIGINS = (env("ALLOWED_ORIGINS") ||
 const LS_API = "https://api.lightspeedapp.com/API/V3";
 const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
 
-const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
+// sb_secret_ keys are not JWTs: send on apikey header only. If the client
+// also sends Authorization: Bearer sb_secret_..., the platform rejects it
+// as Invalid JWT (Supabase docs). Strip that header for new-format keys.
+const dbFetch = (input: any, init: any = {}) => {
+  const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
+  const auth = headers.get("authorization") ?? "";
+  if (SERVICE_KEY.startsWith("sb_") && auth.includes(SERVICE_KEY)) headers.delete("authorization");
+  if (SERVICE_KEY && !headers.get("apikey")) headers.set("apikey", SERVICE_KEY);
+  return fetch(input, { ...init, headers });
+};
+const db = createClient(SUPABASE_URL, SERVICE_KEY, {
+  auth: { persistSession: false },
+  global: { fetch: dbFetch },
+});
+// Log DB failures with stage + error code/message only — never row values,
+// tokens, codes, or secrets. Silent DB errors hid the Dec 17 OAuth failure.
+function logDbError(stage: string, error: any) {
+  if (error) console.error("kiosk-quote db", stage, error.code ?? "", String(error.message ?? error).slice(0, 300));
+}
 
 function cors(req: Request) {
   const origin = req.headers.get("origin") ?? "";
@@ -68,17 +106,20 @@ async function sha256(s: string) {
 // ---------- rate limit + audit (kiosk_audit table, see sql/schema.sql) ----------
 async function rateLimited(key: string, maxPerHour: number): Promise<boolean> {
   const since = new Date(Date.now() - 3600_000).toISOString();
-  const { count } = await db.from("kiosk_audit").select("id", { count: "exact", head: true })
+  const { count, error } = await db.from("kiosk_audit").select("id", { count: "exact", head: true })
     .eq("rate_key", key).gte("created_at", since);
+  logDbError("rate-limit", error);
   return (count ?? 0) >= maxPerHour;
 }
 async function audit(event: string, rateKey: string, detail: Record<string, unknown> = {}) {
-  await db.from("kiosk_audit").insert({ event, rate_key: rateKey, detail }).then(() => {}, () => {});
+  const { error } = await db.from("kiosk_audit").insert({ event, rate_key: rateKey, detail });
+  logDbError("audit", error);
 }
 
 // ---------- Lightspeed OAuth (tokens server-side only) ----------
 async function lsToken(): Promise<string> {
-  const { data } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed").maybeSingle();
+  const { data, error } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed").maybeSingle();
+  logDbError("token-lookup", error);
   if (!data) throw new Error("Lightspeed is not connected yet.");
   if (new Date(data.expires_at).getTime() > Date.now() + 60_000) return data.access_token;
   const r = await fetch(`${LS_AUTH}/token`, {
@@ -88,14 +129,19 @@ async function lsToken(): Promise<string> {
       client_secret: LS_CLIENT_SECRET, refresh_token: data.refresh_token,
     }),
   });
-  if (!r.ok) throw new Error("Lightspeed connection expired. Please ask us at the counter.");
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    console.error("kiosk-quote lightspeed refresh failed", r.status, String(e.error ?? "").slice(0, 120));
+    throw new Error("Lightspeed connection expired. Please ask us at the counter.");
+  }
   const t = await r.json();
-  await db.from("kiosk_oauth_tokens").update({
+  const { error: saveErr } = await db.from("kiosk_oauth_tokens").update({
     access_token: t.access_token,
     refresh_token: t.refresh_token ?? data.refresh_token,
     expires_at: new Date(Date.now() + (t.expires_in ?? 3600) * 1000).toISOString(),
     updated_at: new Date().toISOString(),
   }).eq("provider", "lightspeed");
+  logDbError("token-refresh-save", saveErr);
   return t.access_token;
 }
 const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
@@ -454,8 +500,14 @@ Deno.serve(async (req) => {
     if (req.method === "GET") {
       const action = url.searchParams.get("action");
       if (action === "oauth-start") {
+        if (!LS_CLIENT_ID || !LS_CLIENT_SECRET)
+          return new Response("Connection failed at stage: lightspeed-keys-missing. Please tell Muse.", { status: 500 });
         const state = crypto.randomUUID();
-        await db.from("kiosk_oauth_tokens").upsert({ provider: "lightspeed-state", access_token: state, expires_at: new Date(Date.now() + 600_000).toISOString() });
+        const { error: stateErr } = await db.from("kiosk_oauth_tokens").upsert({ provider: "lightspeed-state", access_token: state, expires_at: new Date(Date.now() + 600_000).toISOString() });
+        if (stateErr) {
+          logDbError("oauth-state-save", stateErr);
+          return new Response(`Connection failed at stage: state-save (db ${stateErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
+        }
         const auth = `${LS_AUTH}/authorize?response_type=code&client_id=${LS_CLIENT_ID}` +
           `&scope=employee:register employee:customers employee:inventory` +
           `&redirect_uri=${encodeURIComponent(LS_REDIRECT_URI)}&state=${state}`;
@@ -463,20 +515,40 @@ Deno.serve(async (req) => {
       }
       if (action === "oauth-callback") {
         const code = url.searchParams.get("code") ?? "", state = url.searchParams.get("state") ?? "";
-        const { data } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed-state").maybeSingle();
-        if (!code || !data || data.access_token !== state) return new Response("Connection failed. Please try again.", { status: 400 });
+        const lsError = clean(url.searchParams.get("error"), 80);
+        if (lsError) {
+          console.error("kiosk-quote oauth callback lightspeed error", lsError);
+          return new Response(`Connection failed at stage: lightspeed-authorize (${lsError}). Please try again.`, { status: 400 });
+        }
+        if (!code) return new Response("Connection failed at stage: missing-code. Please try again.", { status: 400 });
+        const { data, error: stateErr } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed-state").maybeSingle();
+        if (stateErr) {
+          logDbError("oauth-state-lookup", stateErr);
+          return new Response(`Connection failed at stage: state-lookup (db ${stateErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
+        }
+        if (!data || data.access_token !== state)
+          return new Response("Connection failed at stage: state-mismatch. Please open the connect link again and approve once.", { status: 400 });
         const r = await fetch(`${LS_AUTH}/token`, {
           method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ grant_type: "authorization_code", client_id: LS_CLIENT_ID,
             client_secret: LS_CLIENT_SECRET, code, redirect_uri: LS_REDIRECT_URI }),
         });
-        if (!r.ok) return new Response("Connection failed. Please try again.", { status: 400 });
+        if (!r.ok) {
+          const e = await r.json().catch(() => ({}));
+          const errName = clean(e.error, 80);
+          console.error("kiosk-quote lightspeed token exchange failed", r.status, errName);
+          return new Response(`Connection failed at stage: token-exchange (Lightspeed ${r.status}${errName ? " " + errName : ""}). Please tell Muse.`, { status: 400 });
+        }
         const t = await r.json();
-        await db.from("kiosk_oauth_tokens").upsert({
+        const { error: saveErr } = await db.from("kiosk_oauth_tokens").upsert({
           provider: "lightspeed", access_token: t.access_token, refresh_token: t.refresh_token,
           expires_at: new Date(Date.now() + (t.expires_in ?? 3600) * 1000).toISOString(),
           updated_at: new Date().toISOString(),
         });
+        if (saveErr) {
+          logDbError("oauth-token-save", saveErr);
+          return new Response(`Connection failed at stage: token-save (db ${saveErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
+        }
         // Show what was found so Mike can confirm it is the right store.
         let found = "";
         try {
@@ -499,7 +571,8 @@ Deno.serve(async (req) => {
     }
     const b = await req.json().catch(() => ({}));
     switch (b.action) {
-      case "health": return json(req, { ok: true, lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET) });
+      case "health": return json(req, { ok: true, lightspeedConfigured: !!(LS_CLIENT_ID && LS_CLIENT_SECRET),
+        dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY) });
       case "registry-search": {
         const code = clean(b.code, 20);
         if (code) {
