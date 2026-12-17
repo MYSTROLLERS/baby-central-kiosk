@@ -4,7 +4,8 @@
 // One function, POST JSON {action, ...}:
 //   health | create-quote | find-quote | update-quote |
 //   registry-search | registry-get | staff-confirm-purchased |
-//   staff-discount-approve (staff PIN -> one-time discount token)
+//   staff-list | staff-pin-setup | staff-pin-active |
+//   staff-discount-approve (worker PIN -> one-time discount token)
 // GET ?action=oauth-start / oauth-callback  (Mike authorizes Lightspeed once)
 //
 // Flow: customer orders on kiosk -> uncompleted Sale + Quote in Lightspeed
@@ -559,7 +560,8 @@ async function buildSaleLines(items: any[], needPrices = false): Promise<{ lines
 // authorizing employee must also hold that right in Retail), AND a
 // discount failure must never lose the order — see createUncompletedSale:
 // quote is created WITHOUT the discount + clear staff warning.
-type Discount = { type: "percent" | "dollar"; value: number };
+type Discount = { type: "percent" | "dollar"; value: number;
+  employeeId?: string; employeeName?: string; sharedPin?: boolean };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 function parseDiscount(b: any): Discount | null {
   const type = b?.type === "percent" ? "percent" : b?.type === "dollar" ? "dollar" : null;
@@ -567,13 +569,119 @@ function parseDiscount(b: any): Discount | null {
   if (!type || !isFinite(value) || value <= 0) return null;
   if (type === "percent" && value > 100) return null;
   if (type === "dollar" && value > 100000) return null;
-  return { type, value };
+  return { type, value,
+    employeeId: clean(b?.employeeId, 20) || undefined,
+    employeeName: clean(b?.employeeName, 120) || undefined,
+    sharedPin: b?.sharedPin === true };
 }
 const discountLabel = (d: Discount) =>
   d.type === "percent" ? `${d.value}% staff discount` : `$${d.value.toFixed(2)} staff discount`;
 
 async function checkStaffPin(pin: unknown): Promise<boolean> {
   return !!STAFF_PIN_SHA256 && (await sha256(clean(pin, 20))) === STAFF_PIN_SHA256;
+}
+
+// ---------- per-worker PINs, same numbers as Lightspeed (Mike Dec 17 2026) ----------
+// Lightspeed never returns/verifies accessPin (write-only; no verify
+// endpoint), so the same NUMBER is copied once into kiosk_staff_pins as a
+// salted SHA-256 hash (pin_hash = sha256(salt + ":" + pin), salt random
+// per worker). Plain PINs are never stored or logged. Setup/reset/disable
+// is gated by the existing shared staff PIN (admin gate). Discount +
+// registry-confirm: tap name + own PIN; shared PIN stays as transition
+// fallback when no name is picked. Employee list comes live from
+// Lightspeed Employee.json (needs employee:admin_employees scope — Mike
+// reconnects once); archived/locked-out/other-shop-limited workers drop
+// off automatically, so their PIN stops working. PIN changes inside
+// Lightspeed do NOT sync: re-enter here once (staff-setup.html).
+type StaffMember = { employeeId: string; name: string };
+let staffCache: { at: number; list: StaffMember[] } | null = null;
+async function staffList(): Promise<StaffMember[]> {
+  if (staffCache && Date.now() - staffCache.at < 5 * 60_000) return staffCache.list;
+  const sid = await shopId();
+  let emps: any[] = [], url = "Employee.json?limit=100";
+  for (let page = 0; page < 10 && url; page++) {
+    const d = await ls(url, {}, "employee-list");
+    emps = emps.concat(asArray(d.Employee));
+    url = d["@attributes"]?.next ? d["@attributes"].next.replace(/^.*\/Account\/[^/]+\//, "") : "";
+  }
+  const list = emps.filter((e) => e.employeeID && notArchived(e) && !isTrue(e.lockOut) &&
+      (!e.limitToShopID || String(e.limitToShopID) === "0" || String(e.limitToShopID) === sid))
+    .map((e) => ({ employeeId: String(e.employeeID),
+      name: [e.firstName, e.lastName].map((x) => clean(x, 60)).filter(Boolean).join(" ") ||
+        `Employee ${e.employeeID}` }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  staffCache = { at: Date.now(), list };
+  return list;
+}
+async function staffPinRows(): Promise<Map<string, any>> {
+  const { data, error } = await db.from("kiosk_staff_pins").select("*");
+  // Table not migrated yet: everyone shows PIN-not-set, shared PIN works.
+  if (error) { logDbError("staff-pins-lookup", error); return new Map(); }
+  return new Map((data ?? []).map((r: any) => [String(r.employee_id), r]));
+}
+async function staffListAction(req: Request) {
+  const [list, rows] = await Promise.all([staffList(), staffPinRows()]);
+  return json(req, { staff: list.map((m) => ({ ...m,
+    pinSet: !!rows.get(m.employeeId)?.pin_hash && rows.get(m.employeeId)?.active !== false })) });
+}
+const validWorkerPin = (pin: unknown) => /^\d{4,10}$/.test(clean(pin, 20));
+async function staffPinSetup(req: Request, b: any, ip: string) {
+  if (await rateLimited(`staff-setup:${ip}`, 20))
+    return fail(req, "Too many tries. Please wait.", 429);
+  if (!(await checkStaffPin(b.adminPin))) {
+    await audit("staff-setup-wrong-admin-pin", `staff-setup:${ip}`, {});
+    return fail(req, "Wrong shared staff PIN.", 403);
+  }
+  const employeeId = clean(b.employeeId, 20);
+  const member = (await staffList()).find((m) => m.employeeId === employeeId);
+  if (!member) return fail(req, "That worker is not on the active Lightspeed list for this shop.", 404);
+  if (!validWorkerPin(b.pin))
+    return fail(req, "PIN must be 4 to 10 numbers — use the same PIN as Lightspeed.");
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((x) => x.toString(16).padStart(2, "0")).join("");
+  const { error } = await db.from("kiosk_staff_pins").upsert({
+    employee_id: employeeId, name: member.name, salt,
+    pin_hash: await sha256(`${salt}:${clean(b.pin, 20)}`),
+    active: true, updated_at: new Date().toISOString(),
+  });
+  if (error) { logDbError("staff-pin-setup", error);
+    return fail(req, "PIN table is not set up yet. Please tell Muse to run the staff PIN SQL.", 500); }
+  await audit("staff-pin-setup", `staff-setup:${ip}`,
+    { employeeId, employeeName: member.name });
+  return json(req, { ok: true, employeeId, name: member.name });
+}
+async function staffPinActive(req: Request, b: any, ip: string) {
+  if (await rateLimited(`staff-setup:${ip}`, 20))
+    return fail(req, "Too many tries. Please wait.", 429);
+  if (!(await checkStaffPin(b.adminPin))) {
+    await audit("staff-setup-wrong-admin-pin", `staff-setup:${ip}`, {});
+    return fail(req, "Wrong shared staff PIN.", 403);
+  }
+  const employeeId = clean(b.employeeId, 20);
+  const { data, error } = await db.from("kiosk_staff_pins")
+    .update({ active: b.active !== false, updated_at: new Date().toISOString() })
+    .eq("employee_id", employeeId).select("employee_id,name").maybeSingle();
+  if (error) { logDbError("staff-pin-active", error); return fail(req, GENERIC, 500); }
+  if (!data) return fail(req, "No PIN set for that worker yet.", 404);
+  await audit("staff-pin-active", `staff-setup:${ip}`,
+    { employeeId, employeeName: data.name, active: b.active !== false });
+  return json(req, { ok: true, employeeId, active: b.active !== false });
+}
+type StaffAuth = { employeeId?: string; employeeName: string; sharedPin: boolean };
+// Name picked -> that worker's PIN only (no shared-PIN bypass under a
+// name). No name -> shared PIN fallback during transition.
+async function verifyStaff(b: any): Promise<StaffAuth | null> {
+  const employeeId = clean(b.employeeId, 20);
+  if (!employeeId)
+    return (await checkStaffPin(b.pin))
+      ? { employeeName: "Shared staff PIN", sharedPin: true } : null;
+  const member = (await staffList()).find((m) => m.employeeId === employeeId);
+  if (!member) return null;
+  const row = (await staffPinRows()).get(employeeId);
+  if (!row?.pin_hash || row.active === false) return null;
+  const hash = await sha256(`${row.salt}:${clean(b.pin, 20)}`);
+  return hash === row.pin_hash
+    ? { employeeId, employeeName: member.name, sharedPin: false } : null;
 }
 
 // PIN -> one-time token (15 min), stored server-side only. The kiosk page
@@ -584,10 +692,17 @@ async function staffDiscountApprove(req: Request, b: any, ip: string) {
     return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
   const discount = parseDiscount(b);
   if (!discount) return fail(req, "Enter a discount: percent 1-100, or a dollar amount above $0.");
-  if (!(await checkStaffPin(b.pin))) {
-    await audit("discount-pin-wrong", `discount-pin:${ip}`, {});
-    return fail(req, "Wrong PIN.", 403);
+  const staff = await verifyStaff(b);
+  if (!staff) {
+    await audit("discount-pin-wrong", `discount-pin:${ip}`,
+      { employeeId: clean(b.employeeId, 20) || undefined });
+    return fail(req, b.employeeId
+      ? "Wrong PIN for that worker, or PIN not set up yet. Use the shared PIN, or set it up on the staff setup page."
+      : "Wrong PIN.", 403);
   }
+  discount.employeeId = staff.employeeId;
+  discount.employeeName = staff.employeeName;
+  discount.sharedPin = staff.sharedPin;
   const token = crypto.randomUUID();
   const { error } = await db.from("kiosk_oauth_tokens").upsert({
     provider: `discount:${token}`,
@@ -597,7 +712,9 @@ async function staffDiscountApprove(req: Request, b: any, ip: string) {
   });
   if (error) { logDbError("discount-token-save", error); return fail(req, GENERIC, 500); }
   await audit("discount-approved", `discount:${ip}`, { ...discount });
-  return json(req, { ok: true, discountToken: token, discount, label: discountLabel(discount) });
+  return json(req, { ok: true, discountToken: token, discount,
+    label: discountLabel(discount) + (staff.sharedPin ? "" : ` by ${staff.employeeName}`),
+    employeeName: staff.employeeName });
 }
 
 async function consumeDiscountToken(token: unknown): Promise<Discount | null> {
@@ -638,7 +755,10 @@ const DISCOUNT_FAIL_WARNING =
 async function createUncompletedSale(customerID: string, lines: any[],
     discount: Discount | null = null): Promise<{ saleID: string; discountApplied: number; discountWarning: string }> {
   const payload: any = {
-    customerID, shopID: await shopId(), employeeID: await employeeId(),
+    customerID, shopID: await shopId(),
+    // Worker who approved the discount owns the sale/quote in Lightspeed
+    // (verified active in this shop at PIN entry); otherwise default.
+    employeeID: discount?.employeeId || await employeeId(),
     registerID: await registerId(), completed: false,
     SaleLines: { SaleLine: lines },
   };
@@ -784,7 +904,7 @@ async function createQuote(req: Request, b: any, ip: string) {
   if (b.discountToken) {
     discount = await consumeDiscountToken(b.discountToken);
     if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
-    notes += ` · ${discountLabel(discount)} (staff PIN)`;
+    notes += ` · ${discountLabel(discount)} (${discount.sharedPin || !discount.employeeName ? "shared staff PIN" : "by " + discount.employeeName})`;
   }
 
   const { lines, unmapped } = await buildSaleLines(items, !!discount);
@@ -794,7 +914,7 @@ async function createQuote(req: Request, b: any, ip: string) {
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   const q = await ls("Quote.json", {
     method: "POST",
-    body: JSON.stringify({ saleID, employeeID: await employeeId(), notes, issueDate: new Date().toISOString() }),
+    body: JSON.stringify({ saleID, employeeID: discount?.employeeId || await employeeId(), notes, issueDate: new Date().toISOString() }),
   }, "quote-create");
   const quoteNumber = String(q.Quote.quoteID);
 
@@ -806,6 +926,8 @@ async function createQuote(req: Request, b: any, ip: string) {
     want_text: !!b.wantText, want_email: !!b.wantEmail, notes,
     discount_type: discount?.type ?? null, discount_value: discount?.value ?? null,
     discount_amount: discount ? discountApplied : null,
+    discount_employee_id: discount?.employeeId ?? null,
+    discount_employee_name: discount?.employeeName ?? null,
     address_street: address.street || null, address_apt: address.apt || null,
     address_city: address.city || null, address_state: address.state || null,
     address_zip: address.zip || null,
@@ -821,6 +943,7 @@ async function createQuote(req: Request, b: any, ip: string) {
     if (insErr) {
       logDbError("kiosk_quotes insert retry", insErr);
       delete quoteRow.discount_type; delete quoteRow.discount_value; delete quoteRow.discount_amount;
+      delete quoteRow.discount_employee_id; delete quoteRow.discount_employee_name;
       logDbError("kiosk_quotes insert retry2",
         (await db.from("kiosk_quotes").insert(quoteRow)).error);
     }
@@ -952,19 +1075,21 @@ async function updateQuote(req: Request, b: any, ip: string) {
   if (addressLine(address) && !notes.includes(addressLine(address)))
     notes += ` · Delivery address: ${addressLine(address)}`;
   if (b.wantText && !notes.includes("Ikeono")) notes += " · Text quote via Ikeono";
-  if (discount) notes += ` · ${discountLabel(discount)} (staff PIN)`;
+  if (discount) notes += ` · ${discountLabel(discount)} (${discount.sharedPin || !discount.employeeName ? "shared staff PIN" : "by " + discount.employeeName})`;
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
   await ls(`Quote/${qnum}.json`, {
     method: "PUT",
-    body: JSON.stringify({ saleID, employeeID: await employeeId(), notes }),
+    body: JSON.stringify({ saleID, employeeID: discount?.employeeId || await employeeId(), notes }),
   }, "quote-update");
   const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes,
     address_street: address.street || null, address_apt: address.apt || null,
     address_city: address.city || null, address_state: address.state || null,
     address_zip: address.zip || null };
   if (discount) { upd.discount_type = discount.type; upd.discount_value = discount.value;
-    upd.discount_amount = discountApplied; }
+    upd.discount_amount = discountApplied;
+    upd.discount_employee_id = discount.employeeId ?? null;
+    upd.discount_employee_name = discount.employeeName ?? null; }
   let updErr = (await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum)).error;
   if (updErr) { logDbError("kiosk_quotes update", updErr);
     for (const k of ["address_street", "address_apt", "address_city", "address_state", "address_zip"])
@@ -972,6 +1097,7 @@ async function updateQuote(req: Request, b: any, ip: string) {
     updErr = (await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum)).error;
     if (updErr) { logDbError("kiosk_quotes update retry", updErr);
       delete upd.discount_type; delete upd.discount_value; delete upd.discount_amount;
+      delete upd.discount_employee_id; delete upd.discount_employee_name;
       await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum); } }
   await audit("update-quote", `update:${ip}`, { quoteNumber: qnum,
     discount: discount ? { ...discount, applied: discountApplied } : null });
@@ -992,14 +1118,18 @@ async function staffConfirm(req: Request, b: any, ip: string) {
   // purchased AFTER payment at the register.
   if (await rateLimited(`staff-pin:${ip}`, 10))
     return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
-  if (!(await checkStaffPin(b.pin))) {
-    await audit("staff-pin-wrong", `staff-pin:${ip}`, {});
-    return fail(req, "Wrong PIN.", 403);
+  const staff = await verifyStaff(b);
+  if (!staff) {
+    await audit("staff-pin-wrong", `staff-pin:${ip}`,
+      { employeeId: clean(b.employeeId, 20) || undefined });
+    return fail(req, b.employeeId
+      ? "Wrong PIN for that worker, or PIN not set up yet. Use the shared PIN, or set it up on the staff setup page."
+      : "Wrong PIN.", 403);
   }
   const qnum = clean(b.quoteNumber, 20).replace(/\D/g, "");
   const { data: row } = await db.from("kiosk_quotes").select("*").eq("quote_id", qnum).maybeSingle();
   if (!row?.registry_code) return fail(req, "No registry gifts on that quote.", 404);
-  if (row.purchased_marked_at) return json(req, { ok: true, already: true });
+  if (row.purchased_marked_at) return json(req, { ok: true, already: true, employeeName: staff.employeeName });
   for (const itemId of row.registry_item_ids ?? []) {
     const { error } = await db.rpc("mark_item_purchased", {
       p_code: row.registry_code, p_item_id: String(itemId),
@@ -1008,8 +1138,9 @@ async function staffConfirm(req: Request, b: any, ip: string) {
     if (error) { console.error("mark_item_purchased", error); return fail(req, GENERIC, 500); }
   }
   await db.from("kiosk_quotes").update({ purchased_marked_at: new Date().toISOString() }).eq("quote_id", qnum);
-  await audit("staff-confirm", `staff:${ip}`, { quoteNumber: qnum });
-  return json(req, { ok: true });
+  await audit("staff-confirm", `staff:${ip}`, { quoteNumber: qnum,
+    employeeId: staff.employeeId, employeeName: staff.employeeName, sharedPin: staff.sharedPin });
+  return json(req, { ok: true, employeeName: staff.employeeName });
 }
 
 Deno.serve(async (req) => {
@@ -1033,7 +1164,7 @@ Deno.serve(async (req) => {
           return new Response(`Connection failed at stage: state-save (db ${stateErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
         }
         const auth = `${LS_AUTH}/authorize?response_type=code&client_id=${LS_CLIENT_ID}` +
-          `&scope=employee:register employee:customers employee:inventory employee:admin_purchases` +
+          `&scope=employee:register employee:customers employee:inventory employee:admin_purchases employee:admin_employees` +
           `&redirect_uri=${encodeURIComponent(LS_REDIRECT_URI)}&state=${state}`;
         return Response.redirect(auth, 302);
       }
@@ -1133,6 +1264,9 @@ Deno.serve(async (req) => {
       case "update-quote": return await updateQuote(req, b, ip);
       case "staff-confirm-purchased": return await staffConfirm(req, b, ip);
       case "staff-discount-approve": return await staffDiscountApprove(req, b, ip);
+      case "staff-list": return await staffListAction(req);
+      case "staff-pin-setup": return await staffPinSetup(req, b, ip);
+      case "staff-pin-active": return await staffPinActive(req, b, ip);
       default: return fail(req, GENERIC, 400);
     }
   } catch (e) {

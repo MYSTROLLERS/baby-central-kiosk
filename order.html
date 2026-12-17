@@ -164,8 +164,9 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 
 <div class="overlay" id="disc-overlay"><div class="picker" style="max-width:640px">
 <button class="back" onclick="closeDiscount()">&larr; Back</button>
-<h2>Staff Discount</h2><p class="sub">Staff only. Enter the staff PIN, choose percent or dollars, enter the amount for this customer.</p>
-<label>Staff PIN</label><input id="disc-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Staff PIN">
+<h2>Staff Discount</h2><p class="sub">Staff only. Tap your name, enter your PIN (same as Lightspeed), choose percent or dollars, enter the amount for this customer.</p>
+<label>Who is giving the discount?</label><div class="chips" id="disc-staff"></div>
+<label>Your PIN</label><input id="disc-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Staff PIN">
 <label>Discount type</label>
 <div class="seg"><button id="disc-type-percent" class="on" onclick="setDiscType('percent')">Percent %</button>
 <button id="disc-type-dollar" onclick="setDiscType('dollar')">Dollars $</button></div>
@@ -178,7 +179,7 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <script>
 const CFG=window.KIOSK_CONFIG||{};
 let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
-let discount=null,discType='percent'; // {type,value,token,label} staff-approved
+let discount=null,discType='percent',discEmployeeId=''; // {type,value,token,label} staff-approved
 // Quick-add services from Mike's Lightspeed system (Dec 17 2026). Codes are
 // exact and sent in payload but NOT shown to customers (Mike Dec 17 2026).
 // Prices are Mike's: both cards say "Delivery, Assembly, Removal Of All Box
@@ -335,8 +336,17 @@ function discountAmount(subtotal){
   return discount.type==='percent'?Math.round(subtotal*discount.value)/100
     :Math.min(discount.value,subtotal);
 }
+async function loadDiscStaff(){
+  $('disc-staff').innerHTML='<span style="font-size:19px;color:#567">Loading staff…</span>';
+  try{const d=await api('staff-list',{});
+    $('disc-staff').innerHTML=`<button class="chip ${!discEmployeeId?'on':''}" onclick="pickDiscStaff('')">Shared PIN</button>`
+      +(d.staff||[]).map(m=>`<button class="chip ${discEmployeeId===m.employeeId?'on':''}" ${m.pinSet?'':'disabled style="opacity:.45"'} onclick="pickDiscStaff('${esc(m.employeeId)}')">${esc(m.name)}${m.pinSet?'':' (PIN not set)'}</button>`).join('');
+  }catch(e){$('disc-staff').innerHTML=`<button class="chip on" onclick="pickDiscStaff('')">Shared PIN</button>
+    <span style="font-size:18px;color:#a60">Staff list did not load — shared PIN still works.</span>`}
+}
+function pickDiscStaff(id){discEmployeeId=id;loadDiscStaff();armIdle()}
 function openDiscount(){if(!Object.keys(cart).length)return;
-  $('disc-pin').value='';$('disc-amount').value='';$('discerr').innerHTML='';
+  $('disc-pin').value='';$('disc-amount').value='';$('discerr').innerHTML='';loadDiscStaff();
   setDiscType('percent');$('disc-overlay').classList.add('on');armIdle();
   setTimeout(()=>$('disc-pin').focus(),50)}
 function closeDiscount(){$('disc-overlay').classList.remove('on');
@@ -350,13 +360,13 @@ async function applyDiscount(){
   const pin=$('disc-pin').value.trim(),value=parseFloat($('disc-amount').value);
   const subtotal=Object.values(cart).reduce((s,l)=>s+l.priceNum*l.qty,0);
   $('discerr').innerHTML='';
-  if(!pin){$('discerr').innerHTML='<div class="err">Staff: enter the PIN.</div>';return}
+  if(!pin){$('discerr').innerHTML='<div class="err">Staff: tap your name and enter your PIN.</div>';return}
   if(!isFinite(value)||value<=0){$('discerr').innerHTML='<div class="err">Enter a discount above 0.</div>';return}
   if(discType==='percent'&&value>100){$('discerr').innerHTML='<div class="err">Percent cannot be more than 100.</div>';return}
   if(discType==='dollar'&&value>subtotal){$('discerr').innerHTML='<div class="err">Discount is more than the order total ('+money(subtotal)+').</div>';return}
   $('disc-apply').disabled=true;$('disc-apply').textContent='Checking PIN…';
   try{
-    const d=await api('staff-discount-approve',{pin,type:discType,value});
+    const d=await api('staff-discount-approve',{pin,employeeId:discEmployeeId||undefined,type:discType,value});
     discount={type:d.discount.type,value:d.discount.value,token:d.discountToken,label:d.label};
     closeDiscount();render();
   }catch(e){$('discerr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
