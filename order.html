@@ -130,7 +130,7 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <div id="checkoutsummary"></div>
 <label>Your name</label><input id="cname" type="text" autocomplete="off">
 <label>Cell phone number</label><input id="cphone" type="tel" inputmode="tel">
-<label>Email (optional)</label><input id="cemail" type="email">
+<label>Email (optional)</label><input id="cemail" type="email" autocomplete="off">
 <h2 style="margin-top:28px">Delivery address</h2>
 <p id="addrnote">Optional. Add it if you want delivery.</p>
 <div class="addrgrid">
@@ -435,9 +435,13 @@ function toCheckout(){
   $('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter';
   show('checkout')}
 async function submitOrder(){
-  const name=$('cname').value.trim(),phone=$('cphone').value.trim(),email=$('cemail').value.trim(),
-    note=$('cnote').value.trim(),wantEmail=$('want-email').checked,wantText=$('want-text').checked,
-    address=readAddress();
+  const name=$('cname').value.trim(),phone=$('cphone').value.trim(),
+    note=$('cnote').value.trim(),wantEmail=$('want-email').checked,wantText=$('want-text').checked;
+  let email=$('cemail').value.trim();
+  // Email is optional: only required (and only sent) when Email me my
+  // quote is checked. A blank or mistyped optional email never blocks.
+  if(!wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))email='';
+  const address=readAddress();
   $('checkouterr').innerHTML='';
   if(!name||phone.replace(/\D/g,'').length<10){$('checkouterr').innerHTML='<div class="err">Please enter your name and cell phone number.</div>';return}
   const addrStarted=address.street||address.city||address.state||address.zip;

@@ -893,10 +893,15 @@ async function registryByCode(code: string) {
 
 // ---------- actions ----------
 async function createQuote(req: Request, b: any, ip: string) {
-  const name = clean(b.name, 120), phone = digits(b.phone), email = clean(b.email, 200);
+  const name = clean(b.name, 120), phone = digits(b.phone);
+  // Email is optional (shop + registry): required only when Email me my
+  // quote is checked. Blank/mistyped optional email is dropped, never
+  // sent to Lightspeed, and never blocks the quote.
+  let email = clean(b.email, 200);
+  if (b.wantEmail && !isEmail(email)) return fail(req, "Please enter your email, or uncheck Email me my quote.");
+  if (!isEmail(email)) email = "";
   const items = Array.isArray(b.items) ? b.items : [];
   if (!name || phone.length !== 10 || !items.length) return fail(req, "Please enter your name, cell phone, and at least one item.");
-  if (b.wantEmail && !isEmail(email)) return fail(req, "Please enter your email, or uncheck Email me my quote.");
   const address = parseAddress(b.address);
   const addrErr = addressError(address, items);
   if (addrErr) return fail(req, addrErr);
@@ -1063,6 +1068,10 @@ async function findQuote(req: Request, b: any, ip: string) {
 
 async function updateQuote(req: Request, b: any, ip: string) {
   const phone = digits(b.phone), qnum = clean(b.quoteNumber, 20).replace(/\D/g, "");
+  // Email optional here too: required only if Email me my quote checked.
+  let email = clean(b.email, 200);
+  if (b.wantEmail && !isEmail(email)) return fail(req, "Please enter your email, or uncheck Email me my quote.");
+  if (!isEmail(email)) email = "";
   const items = Array.isArray(b.items) ? b.items : [];
   if (phone.length !== 10 || !qnum || !items.length) return fail(req, NO_QUOTE, 404);
   if (await rateLimited(`update:${ip}`, 30)) return fail(req, "Too many tries. Please ask us at the counter.", 429);
@@ -1108,7 +1117,8 @@ async function updateQuote(req: Request, b: any, ip: string) {
     method: "PUT",
     body: JSON.stringify({ saleID, employeeID: discount?.employeeId || await employeeId(), notes }),
   }, "quote-update");
-  const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes,
+  const upd: any = { sale_id: saleID, want_text: !!b.wantText,
+    want_email: !!b.wantEmail, ...(email ? { email } : {}), notes,
     address_street: address.street || null, address_apt: address.apt || null,
     address_city: address.city || null, address_state: address.state || null,
     address_zip: address.zip || null };
@@ -1128,8 +1138,8 @@ async function updateQuote(req: Request, b: any, ip: string) {
   await audit("update-quote", `update:${ip}`, { quoteNumber: qnum,
     discount: discount ? { ...discount, applied: discountApplied } : null });
   let emailed = false;
-  if (b.wantEmail && isEmail(clean(b.email, 200)))
-    emailed = await emailQuote(clean(b.email, 200), clean(b.name, 120), qnum, items,
+  if (b.wantEmail && email)
+    emailed = await emailQuote(email, clean(b.name, 120), qnum, items,
       "Updated quote. Tax is calculated at the counter.", discount, discountApplied, address);
   return json(req, { quoteNumber: qnum, emailed, unmapped,
     discount: discount ? { ...discount, applied: discountApplied } : null,
