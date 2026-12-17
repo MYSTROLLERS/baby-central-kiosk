@@ -3,7 +3,8 @@
 //
 // One function, POST JSON {action, ...}:
 //   health | create-quote | find-quote | update-quote |
-//   registry-search | registry-get | staff-confirm-purchased
+//   registry-search | registry-get | staff-confirm-purchased |
+//   staff-discount-approve (staff PIN -> one-time discount token)
 // GET ?action=oauth-start / oauth-callback  (Mike authorizes Lightspeed once)
 //
 // Flow: customer orders on kiosk -> uncompleted Sale + Quote in Lightspeed
@@ -238,7 +239,9 @@ async function resolveItemID(item: any): Promise<string | null> {
     const { data } = await db.from("kiosk_item_map").select("item_id").eq("product_url", cacheKey).maybeSingle();
     if (data?.item_id) return String(data.item_id);
   }
-  // Live lookup: itemCode matches UPC/EAN in R-Series; customSku matches SKU.
+  // Live lookup: itemCode matches UPC/EAN/itemID in R-Series (this is how
+  // Mike's delivery/setup service codes 210000041890 / 210000062162 map);
+  // customSku matches SKU.
   const queries: string[] = [];
   for (const code of codes) {
     queries.push(`Item.json?itemCode=${encodeURIComponent(code)}&limit=5`);
@@ -302,23 +305,144 @@ async function buildSaleLines(items: any[]): Promise<{ lines: any[]; unmapped: s
     const qty = Math.min(99, Math.max(1, parseInt(it.qty) || 1));
     const itemID = await resolveItemID(it);
     if (!itemID) { unmapped.push(clean(it.name, 120) || "An item"); continue; }
-    lines.push({ itemID, unitQuantity: qty });
+    lines.push({ itemID, unitQuantity: qty,
+      _unitPrice: await linePrice(itemID, Number(it.priceNum) || 0) });
   }
   return { lines, unmapped };
 }
-async function createUncompletedSale(customerID: string, lines: any[]): Promise<string> {
-  const d = await ls("Sale.json", {
-    method: "POST",
-    body: JSON.stringify({
-      customerID, shopID: await shopId(), employeeID: await employeeId(), completed: false,
-      SaleLines: { SaleLine: lines },
-    }),
+// ---------- staff discount (PIN approved, entered per customer) ----------
+// Lightspeed docs (developers.lightspeedhq.com/retail/endpoints/Discount/,
+// /Sale/, /Sale-SaleLine/, checked Dec 17 2026): percent discounts can
+// apply to a whole Sale; dollar discounts apply to SaleLines only; a
+// Discount has discountAmount XOR discountPercent (percent as 0..1).
+// So: percent -> one Discount record attached to the Sale; dollar ->
+// split proportionally across lines, one Discount record per line share,
+// attached to that SaleLine. Discount records are named/dated so they are
+// recognizable in Admin > Sales > Discounts; archive old ones in cleanup.
+type Discount = { type: "percent" | "dollar"; value: number };
+const round2 = (n: number) => Math.round(n * 100) / 100;
+function parseDiscount(b: any): Discount | null {
+  const type = b?.type === "percent" ? "percent" : b?.type === "dollar" ? "dollar" : null;
+  const value = round2(Number(b?.value));
+  if (!type || !isFinite(value) || value <= 0) return null;
+  if (type === "percent" && value > 100) return null;
+  if (type === "dollar" && value > 100000) return null;
+  return { type, value };
+}
+const discountLabel = (d: Discount) =>
+  d.type === "percent" ? `${d.value}% staff discount` : `$${d.value.toFixed(2)} staff discount`;
+
+async function checkStaffPin(pin: unknown): Promise<boolean> {
+  return !!STAFF_PIN_SHA256 && (await sha256(clean(pin, 20))) === STAFF_PIN_SHA256;
+}
+
+// PIN -> one-time token (15 min), stored server-side only. The kiosk page
+// never holds the PIN after entry and cannot forge a discount: create /
+// update-quote re-verify + consume the token before applying anything.
+async function staffDiscountApprove(req: Request, b: any, ip: string) {
+  if (await rateLimited(`discount-pin:${ip}`, 10))
+    return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
+  const discount = parseDiscount(b);
+  if (!discount) return fail(req, "Enter a discount: percent 1-100, or a dollar amount above $0.");
+  if (!(await checkStaffPin(b.pin))) {
+    await audit("discount-pin-wrong", `discount-pin:${ip}`, {});
+    return fail(req, "Wrong PIN.", 403);
+  }
+  const token = crypto.randomUUID();
+  const { error } = await db.from("kiosk_oauth_tokens").upsert({
+    provider: `discount:${token}`,
+    access_token: JSON.stringify(discount),
+    expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+    updated_at: new Date().toISOString(),
   });
-  return String(d.Sale.saleID);
+  if (error) { logDbError("discount-token-save", error); return fail(req, GENERIC, 500); }
+  await audit("discount-approved", `discount:${ip}`, { ...discount });
+  return json(req, { ok: true, discountToken: token, discount, label: discountLabel(discount) });
+}
+
+async function consumeDiscountToken(token: unknown): Promise<Discount | null> {
+  const t = clean(token, 80);
+  if (!t) return null;
+  const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", `discount:${t}`).maybeSingle();
+  logDbError("discount-token-lookup", error);
+  if (!data || new Date(data.expires_at).getTime() < Date.now()) return null;
+  const discount = parseDiscount(JSON.parse(data.access_token || "{}"));
+  if (!discount) return null;
+  // Single use: delete before applying so a replay cannot reuse it.
+  await db.from("kiosk_oauth_tokens").delete().eq("provider", `discount:${t}`);
+  return discount;
+}
+
+// Server-side line prices (page prices are display-only, never trusted
+// for a dollar cap or proportional split).
+async function linePrice(itemID: string, fallback: number): Promise<number> {
+  const d = await ls(`Item/${itemID}.json?load_relations=["Prices"]`).catch(() => null);
+  const prices = asArray(d?.Item?.Prices?.ItemPrice);
+  const amt = parseFloat(prices.find((x: any) => x.useType === "Default")?.amount ?? prices[0]?.amount ?? "");
+  return isFinite(amt) && amt > 0 ? amt : fallback;
+}
+
+async function createDiscountRecord(name: string, fields: Record<string, unknown>): Promise<string> {
+  const d = await ls("Discount.json", {
+    method: "POST",
+    body: JSON.stringify({ name: clean(name, 80), requireCustomer: true, ...fields }),
+  });
+  return String(d.Discount.discountID);
+}
+
+// Returns saleID + discount dollars Lightspeed actually applied
+// (calcDiscount re-read), so a silent non-apply is caught + warned.
+async function createUncompletedSale(customerID: string, lines: any[],
+    discount: Discount | null = null): Promise<{ saleID: string; discountApplied: number }> {
+  const payload: any = {
+    customerID, shopID: await shopId(), employeeID: await employeeId(), completed: false,
+    SaleLines: { SaleLine: lines },
+  };
+  let expected = 0;
+  if (discount) {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const subtotal = round2(lines.reduce((sum, l) => sum + (l._unitPrice || 0) * l.unitQuantity, 0));
+    if (discount.type === "dollar" && discount.value > subtotal)
+      throw new Error("Discount is more than the order total. Staff: please re-enter the discount.");
+    expected = discount.type === "percent" ? round2(subtotal * discount.value / 100) : discount.value;
+    if (discount.type === "percent") {
+      const id = await createDiscountRecord(
+        `Kiosk staff ${discount.value}% ${stamp}`, { discountPercent: discount.value / 100 });
+      payload.Discount = { discountID: id };
+    } else {
+      // Proportional per line, rounding remainder on the largest line.
+      let assigned = 0;
+      const shares = lines.map((l, i) => {
+        if (i === lines.length - 1) return round2(discount.value - assigned);
+        const share = round2(discount.value * ((l._unitPrice || 0) * l.unitQuantity) / subtotal);
+        assigned = round2(assigned + share);
+        return share;
+      });
+      for (let i = 0; i < lines.length; i++) {
+        if (shares[i] <= 0) continue;
+        const id = await createDiscountRecord(
+          `Kiosk staff $${discount.value.toFixed(2)} ${stamp}`, { discountAmount: shares[i] });
+        lines[i].Discount = { discountID: id };
+      }
+    }
+  }
+  for (const l of lines) delete l._unitPrice;
+  const d = await ls("Sale.json", { method: "POST", body: JSON.stringify(payload) });
+  const saleID = String(d.Sale.saleID);
+  let discountApplied = parseFloat(d.Sale.calcDiscount ?? "0") || 0;
+  if (discount && Math.abs(discountApplied - expected) > 0.02) {
+    const check = await ls(`Sale/${saleID}.json`).catch(() => null);
+    discountApplied = parseFloat(check?.Sale?.calcDiscount ?? "0") || 0;
+    if (Math.abs(discountApplied - expected) > 0.02)
+      console.error("kiosk-quote discount mismatch", saleID, "expected", expected, "applied", discountApplied);
+  }
+  return { saleID, discountApplied };
 }
 
 // ---------- email via Resend ----------
-async function emailQuote(to: string, name: string, quoteNumber: string, items: any[], totalNote: string) {
+async function emailQuote(to: string, name: string, quoteNumber: string, items: any[], totalNote: string,
+    discount: Discount | null = null, discountApplied = 0) {
   if (!RESEND_API_KEY || !isEmail(to)) return false;
   const rows = items.map((i) => `<tr><td>${clean(i.name, 140)}</td><td>× ${i.qty}</td></tr>`).join("");
   const r = await fetch("https://api.resend.com/emails", {
@@ -328,7 +452,9 @@ async function emailQuote(to: string, name: string, quoteNumber: string, items: 
       from: QUOTE_FROM, to: [to],
       subject: `Your Baby Central quote #${quoteNumber}`,
       html: `<p>Hi ${clean(name, 80)},</p><p>Here is your Baby Central quote <b>#${quoteNumber}</b>:</p>
-        <table>${rows}</table><p>${totalNote}</p>
+        <table>${rows}</table>
+        ${discount ? `<p>Staff discount (${discountLabel(discount)}): -$${discountApplied.toFixed(2)}</p>` : ""}
+        <p>${totalNote}</p>
         <p>Pay at the counter — give your name or quote number.<br>
         Baby Central, 2436 McDonald Ave, Brooklyn, NY 11223 · 718-372-2229</p>`,
     }),
@@ -366,32 +492,54 @@ async function createQuote(req: Request, b: any, ip: string) {
   }
   if (b.wantText) notes += " · Text quote via Ikeono";
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
+  let discount: Discount | null = null;
+  if (b.discountToken) {
+    discount = await consumeDiscountToken(b.discountToken);
+    if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
+    notes += ` · ${discountLabel(discount)} (staff PIN)`;
+  }
 
   const { lines, unmapped } = await buildSaleLines(items);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us and we will add them for you.");
   const customerID = await findOrCreateCustomer(name, phone, email);
-  const saleID = await createUncompletedSale(customerID, lines);
+  const { saleID, discountApplied } = await createUncompletedSale(customerID, lines, discount);
   const q = await ls("Quote.json", {
     method: "POST",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes, issueDate: new Date().toISOString() }),
   });
   const quoteNumber = String(q.Quote.quoteID);
 
-  await db.from("kiosk_quotes").insert({
+  const quoteRow: any = {
     quote_id: quoteNumber, sale_id: saleID, customer_id: customerID,
     customer_name: name, phone, email: email || null, mode: b.mode || "shop",
     registry_code: b._registry?.short_code ?? null,
     registry_item_ids: b.mode === "registry" ? items.map((i: any) => i.registryItemId).filter(Boolean) : [],
     want_text: !!b.wantText, want_email: !!b.wantEmail, notes,
-  }).then(() => {}, (e) => console.error("kiosk_quotes insert", e));
-  await audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode });
+    discount_type: discount?.type ?? null, discount_value: discount?.value ?? null,
+    discount_amount: discount ? discountApplied : null,
+  };
+  const { error: insErr } = await db.from("kiosk_quotes").insert(quoteRow);
+  if (insErr) { // discount columns not migrated yet: keep the quote row
+    logDbError("kiosk_quotes insert", insErr);
+    delete quoteRow.discount_type; delete quoteRow.discount_value; delete quoteRow.discount_amount;
+    const { error: retryErr } = await db.from("kiosk_quotes").insert(quoteRow);
+    logDbError("kiosk_quotes insert retry", retryErr);
+  }
+  await audit("create-quote", `create:${ip}`, { quoteNumber, mode: b.mode,
+    discount: discount ? { ...discount, applied: discountApplied } : null });
   await audit("create-quote", `create:${phone}`, { quoteNumber });
 
   let emailed = false;
   if (b.wantEmail) emailed = await emailQuote(email, name, quoteNumber, items,
-    "Tax is calculated at the counter. Baby gear delivered & assembled FREE; furniture delivery & assembly $149.");
+    "Tax is calculated at the counter. Baby gear delivered & assembled FREE; furniture delivery & assembly $149.",
+    discount, discountApplied);
+  const warnings = [
+    unmapped.length ? `Please ask at the counter about: ${unmapped.join(", ")}` : "",
+    discount && discountApplied <= 0 ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : "",
+  ].filter(Boolean);
   return json(req, { quoteNumber, emailed, unmapped,
-    warning: unmapped.length ? `Please ask at the counter about: ${unmapped.join(", ")}` : undefined });
+    discount: discount ? { ...discount, applied: discountApplied } : null,
+    warning: warnings.length ? warnings.join(" ") : undefined });
 }
 
 async function loadQuoteSale(quote: any) {
@@ -409,6 +557,7 @@ async function loadQuoteSale(quote: any) {
   }
   const cust = sale.Customer ?? {};
   return { sale, items, customerID: String(sale.customerID ?? ""),
+    discountApplied: parseFloat(sale.calcDiscount ?? "0") || 0,
     customerName: [cust.firstName, cust.lastName].filter(Boolean).join(" ") };
 }
 
@@ -431,9 +580,9 @@ async function findQuote(req: Request, b: any, ip: string) {
   }
   // Verify the quote belongs to this phone's customer before showing it.
   for (const q of quotes.slice(0, 30)) {
-    const { items, customerID, customerName } = await loadQuoteSale(q);
+    const { items, customerID, customerName, discountApplied } = await loadQuoteSale(q);
     if (customerID === String(customer.customerID)) {
-      return json(req, { quote: { quoteNumber: String(q.quoteID), customerName, items } });
+      return json(req, { quote: { quoteNumber: String(q.quoteID), customerName, items, discountApplied } });
     }
     if (qnum) break;
   }
@@ -451,31 +600,51 @@ async function updateQuote(req: Request, b: any, ip: string) {
   const { customerID } = await loadQuoteSale(d.Quote);
   if (customerID !== String(customer.customerID)) return fail(req, NO_QUOTE, 404);
 
+  let discount: Discount | null = null;
+  if (b.discountToken) {
+    discount = await consumeDiscountToken(b.discountToken);
+    if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
+  }
   const { lines, unmapped } = await buildSaleLines(items);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us.");
   // Lightspeed: every quote modification gets a NEW saleID.
-  const saleID = await createUncompletedSale(customerID, lines);
+  const { saleID, discountApplied } = await createUncompletedSale(customerID, lines, discount);
   let notes = d.Quote.notes || "Kiosk order";
   if (b.wantText && !notes.includes("Ikeono")) notes += " · Text quote via Ikeono";
+  if (discount) notes += ` · ${discountLabel(discount)} (staff PIN)`;
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
   await ls(`Quote/${qnum}.json`, {
     method: "PUT",
     body: JSON.stringify({ saleID, employeeID: await employeeId(), notes }),
   });
-  await db.from("kiosk_quotes").update({ sale_id: saleID, want_text: !!b.wantText, notes })
-    .eq("quote_id", qnum).then(() => {}, () => {});
-  await audit("update-quote", `update:${ip}`, { quoteNumber: qnum });
+  const upd: any = { sale_id: saleID, want_text: !!b.wantText, notes };
+  if (discount) { upd.discount_type = discount.type; upd.discount_value = discount.value;
+    upd.discount_amount = discountApplied; }
+  const { error: updErr } = await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum);
+  if (updErr) { logDbError("kiosk_quotes update", updErr);
+    delete upd.discount_type; delete upd.discount_value; delete upd.discount_amount;
+    await db.from("kiosk_quotes").update(upd).eq("quote_id", qnum); }
+  await audit("update-quote", `update:${ip}`, { quoteNumber: qnum,
+    discount: discount ? { ...discount, applied: discountApplied } : null });
   let emailed = false;
   if (b.wantEmail && isEmail(clean(b.email, 200)))
-    emailed = await emailQuote(clean(b.email, 200), clean(b.name, 120), qnum, items, "Updated quote. Tax is calculated at the counter.");
-  return json(req, { quoteNumber: qnum, emailed, unmapped });
+    emailed = await emailQuote(clean(b.email, 200), clean(b.name, 120), qnum, items,
+      "Updated quote. Tax is calculated at the counter.", discount, discountApplied);
+  return json(req, { quoteNumber: qnum, emailed, unmapped,
+    discount: discount ? { ...discount, applied: discountApplied } : null,
+    warning: discount && discountApplied <= 0
+      ? "Staff discount did not apply in Lightspeed — please ask at the counter to add it." : undefined });
 }
 
 async function staffConfirm(req: Request, b: any, ip: string) {
   // Staff only: PIN checked against stored SHA-256. Marks registry gifts
   // purchased AFTER payment at the register.
-  if (!STAFF_PIN_SHA256 || (await sha256(clean(b.pin, 20))) !== STAFF_PIN_SHA256)
+  if (await rateLimited(`staff-pin:${ip}`, 10))
+    return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
+  if (!(await checkStaffPin(b.pin))) {
+    await audit("staff-pin-wrong", `staff-pin:${ip}`, {});
     return fail(req, "Wrong PIN.", 403);
+  }
   const qnum = clean(b.quoteNumber, 20).replace(/\D/g, "");
   const { data: row } = await db.from("kiosk_quotes").select("*").eq("quote_id", qnum).maybeSingle();
   if (!row?.registry_code) return fail(req, "No registry gifts on that quote.", 404);
@@ -595,10 +764,13 @@ Deno.serve(async (req) => {
       case "find-quote": return await findQuote(req, b, ip);
       case "update-quote": return await updateQuote(req, b, ip);
       case "staff-confirm-purchased": return await staffConfirm(req, b, ip);
+      case "staff-discount-approve": return await staffDiscountApprove(req, b, ip);
       default: return fail(req, GENERIC, 400);
     }
   } catch (e) {
     console.error(e);
-    return fail(req, e instanceof Error && e.message.includes("not connected") ? e.message : GENERIC, 500);
+    return fail(req, e instanceof Error &&
+      (e.message.includes("not connected") || e.message.includes("Discount is more"))
+      ? e.message : GENERIC, 500);
   }
 });

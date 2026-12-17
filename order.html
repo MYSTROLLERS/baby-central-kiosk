@@ -17,7 +17,19 @@ header img{height:64px}header h1{font-size:34px}header p{color:#567;font-size:19
 .form{max-width:760px;margin:20px auto;background:#fff;border-radius:24px;padding:32px;box-shadow:0 8px 24px rgba(0,0,0,.07)}
 .form h2{font-size:34px;margin-bottom:10px}.form p{font-size:21px;color:#456;line-height:1.4}
 label{display:block;font-size:20px;font-weight:700;margin:20px 0 8px}
-input[type=text],input[type=tel],input[type=email]{width:100%;font-size:26px;padding:16px;border:3px solid #c9dcee;border-radius:16px}
+input[type=text],input[type=tel],input[type=email],input[type=password],input[type=number]{width:100%;font-size:26px;padding:16px;border:3px solid #c9dcee;border-radius:16px}
+.staffbtn{width:100%;margin-top:16px;background:#fff;border:3px dashed #bcd8f0;border-radius:16px;padding:16px;font-size:21px;font-weight:800;color:#2a7ab8;cursor:pointer}
+.discrow{display:flex;justify-content:space-between;align-items:center;font-size:22px;font-weight:800;color:#2a9d6e;margin-top:14px}
+.discrow button{background:none;border:none;color:#c0392b;font-size:20px;font-weight:800;cursor:pointer}
+.subtotal{display:flex;justify-content:space-between;font-size:22px;font-weight:700;color:#567;margin-top:16px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:8px}
+.seg button{border:4px solid #d7e6f2;background:#fff;border-radius:18px;padding:20px;font-size:25px;font-weight:900;cursor:pointer}
+.seg button.on{border-color:#e7548c;background:#fff5f9}
+.services{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 20px}
+.service{background:#eef7ff;border:3px solid #bcd8f0;border-radius:20px;padding:20px;text-align:left;cursor:pointer;color:#234}
+.service .t{font-size:24px;font-weight:900;display:block;line-height:1.3}
+.service .d{font-size:19px;color:#567;display:block;margin-top:6px}
+.service .add{margin-top:14px;width:100%}
 .big{width:100%;margin-top:26px;background:#e7548c;color:#fff;border:none;border-radius:20px;padding:22px;font-size:28px;font-weight:900;cursor:pointer}
 .big:disabled{background:#cbb}.back{background:none;border:none;font-size:22px;font-weight:800;color:#2a7ab8;cursor:pointer;margin-bottom:14px}
 .check{display:flex;gap:14px;align-items:center;font-size:23px;font-weight:700}.check input{width:32px;height:32px}
@@ -98,12 +110,15 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <div class="banner" id="regbanner" style="display:none"></div>
 <div class="banner purple" id="quotebanner" style="display:none"></div>
 <main class="shop"><div>
+<div class="services" id="services"></div>
 <div class="searchrow"><input id="search" type="text" placeholder="Search strollers, cribs, brands..." oninput="render()"></div>
 <div class="chips" id="chips"></div>
 <div class="grid" id="grid"></div>
 <div id="more"></div>
 </div>
 <aside class="cart"><h3>Your Order</h3><div id="cartlines"></div>
+<div id="cartdiscount"></div>
+<button class="staffbtn" id="staff-discount-btn" onclick="openDiscount()">Staff discount (PIN needed)</button>
 <div class="total"><span>Total</span><span id="carttotal">$0.00</span></div>
 <p class="taxnote">Tax calculated at the counter. Baby gear delivered &amp; assembled FREE. Furniture delivery &amp; assembly $149.</p>
 <button class="big" id="to-checkout" disabled onclick="toCheckout()">Continue</button></aside></main></section>
@@ -111,6 +126,7 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <section id="v-checkout" class="view"><div class="form">
 <button class="back" onclick="show('shop')">&larr; Back to items</button>
 <h2>Almost done</h2><p>We save your order as a quote under your name. Then please go to the counter to pay.</p>
+<div id="checkoutsummary"></div>
 <label>Your name</label><input id="cname" type="text" autocomplete="off">
 <label>Cell phone number</label><input id="cphone" type="tel" inputmode="tel">
 <label>Email (optional)</label><input id="cemail" type="email">
@@ -136,9 +152,30 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 <button class="big" id="pickadd" disabled onclick="confirmPick()">Add to Order</button>
 </div></div>
 
+<div class="overlay" id="disc-overlay"><div class="picker" style="max-width:640px">
+<button class="back" onclick="closeDiscount()">&larr; Back</button>
+<h2>Staff Discount</h2><p class="sub">Staff only. Enter the staff PIN, choose percent or dollars, enter the amount for this customer.</p>
+<label>Staff PIN</label><input id="disc-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Staff PIN">
+<label>Discount type</label>
+<div class="seg"><button id="disc-type-percent" class="on" onclick="setDiscType('percent')">Percent %</button>
+<button id="disc-type-dollar" onclick="setDiscType('dollar')">Dollars $</button></div>
+<label id="disc-amount-label">Percent off (example: 10)</label>
+<input id="disc-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="10">
+<div id="discerr"></div>
+<button class="big" id="disc-apply" onclick="applyDiscount()">Apply Discount</button>
+</div></div>
+
 <script>
 const CFG=window.KIOSK_CONFIG||{};
 let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
+let discount=null,discType='percent'; // {type,value,token,label} staff-approved
+// Quick-add services from Mike's Lightspeed system (Dec 17 2026). Codes are
+// exact; not in online feed, so price shows "at counter" — never guessed.
+// Backend maps code via Lightspeed itemCode (matches UPC/EAN/itemID).
+const SERVICES=[
+ {code:'210000041890',name:'Delivery and setup'},
+ {code:'210000062162',name:'Delivery, Assembly, Removal Of All Box Of All Items'},
+];
 const $=id=>document.getElementById(id);
 const money=n=>'$'+Number(n||0).toFixed(2);
 const priceNum=p=>parseFloat(String(p||'').replace(/[^0-9.]/g,''))||0;
@@ -154,7 +191,7 @@ async function api(action,body){
 function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remove('on'));$('v-'+v).classList.add('on');window.scrollTo(0,0);armIdle()}
 function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
-function resetAll(){closePicker();cart={};mode='shop';registry=null;quote=null;$('search').value='';
+function resetAll(){closePicker();closeDiscount();discount=null;cart={};mode='shop';registry=null;quote=null;$('search').value='';
   ['cname','cphone','cemail','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
   $('want-email').checked=$('want-text').checked=false;
   $('regbanner').style.display=$('quotebanner').style.display='none';
@@ -175,7 +212,22 @@ function visibleProducts(){
   if(q){const words=q.split(/\s+/);list=list.filter(p=>{const h=(p.name+' '+p.brand+' '+p.type).toLowerCase();return words.every(w=>h.includes(w))})}
   return list;
 }
+function renderServices(){
+  $('services').innerHTML=SERVICES.map(sv=>{
+    const inCart=cart['service:'+sv.code]?.qty||0;
+    return `<div class="service"><span class="t">&#128666; ${esc(sv.name)}</span>
+    <span class="d">Price at counter · Code ${sv.code}</span>
+    <button class="add" onclick="addService('${sv.code}')">${inCart?'Added ('+inCart+') — tap to add another':'Add to Order'}</button></div>`}).join('');
+}
+function addService(code){
+  const sv=SERVICES.find(x=>x.code===code);if(!sv)return;
+  const k='service:'+code;
+  if(!cart[k])cart[k]={cartKey:k,name:sv.name,brand:'Baby Central service',
+    sku:code,ean:code,upc:code,priceNum:0,priceAtCounter:true,qty:0};
+  cart[k].qty++;render();
+}
 function render(){
+  renderServices();
   const list=visibleProducts(),shown=list.slice(0,60);
   $('grid').innerHTML=shown.map(p=>{
     const k=keyOf(p),inCart=cart[k]?.qty||0;
@@ -189,10 +241,17 @@ function render(){
     </div>`}).join('')||'<div class="empty">No items found. Try another search, or ask us at the counter.</div>';
   $('more').innerHTML=list.length>60?`<p class="taxnote" style="margin-top:16px;font-size:20px">Showing first 60 of ${list.length}. Search to narrow it down.</p>`:'';
   const lines=Object.values(cart);
-  $('cartlines').innerHTML=lines.length?lines.map(l=>`<div class="line"><span class="n">${esc(l.name)}<br>${money(l.priceNum)}</span>
+  $('cartlines').innerHTML=lines.length?lines.map(l=>`<div class="line"><span class="n">${esc(l.name)}<br>${l.priceAtCounter?'Price at counter':money(l.priceNum)}</span>
     <span class="qty"><button onclick="chg('${esc(keyOf(l))}',-1)">−</button><b>${l.qty}</b><button onclick="chg('${esc(keyOf(l))}',1)">+</button></span></div>`).join('')
     :'<p class="taxnote">Nothing added yet.</p>';
-  $('carttotal').textContent=money(lines.reduce((s,l)=>s+l.priceNum*l.qty,0));
+  const subtotal=lines.reduce((s,l)=>s+l.priceNum*l.qty,0);
+  const discAmt=discountAmount(subtotal);
+  $('cartdiscount').innerHTML=discount&&lines.length
+    ?`<div class="subtotal"><span>Subtotal</span><span>${money(subtotal)}</span></div>
+      <div class="discrow"><span>${esc(discount.label)}</span><span>-${money(discAmt)}
+      <button onclick="removeDiscount()" aria-label="Remove discount">Remove</button></span></div>`:'';
+  $('staff-discount-btn').style.display=discount?'none':'block';
+  $('carttotal').textContent=money(Math.max(0,subtotal-discAmt));
   $('to-checkout').disabled=!lines.length;
 }
 function findProduct(k){
@@ -244,8 +303,41 @@ function selectVariant(i){pickVariant=window._pickVariants[i];
   $('pickadd').disabled=false;$('pickadd').textContent=(mode==='registry'?'Buy This Gift':'Add to Order')+' — '+pickVariant.label;armIdle()}
 function confirmPick(){if(!pickProduct||!pickVariant)return;const p=pickProduct,v=pickVariant;closePicker();addToCart(p,v)}
 function closePicker(){$('overlay').classList.remove('on');pickProduct=null;pickVariant=null;armIdle()}
+function discountAmount(subtotal){
+  if(!discount)return 0;
+  return discount.type==='percent'?Math.round(subtotal*discount.value)/100
+    :Math.min(discount.value,subtotal);
+}
+function openDiscount(){if(!Object.keys(cart).length)return;
+  $('disc-pin').value='';$('disc-amount').value='';$('discerr').innerHTML='';
+  setDiscType('percent');$('disc-overlay').classList.add('on');armIdle();
+  setTimeout(()=>$('disc-pin').focus(),50)}
+function closeDiscount(){$('disc-overlay').classList.remove('on');
+  if($('disc-pin'))$('disc-pin').value='';armIdle()}
+function setDiscType(t){discType=t;
+  $('disc-type-percent').classList.toggle('on',t==='percent');
+  $('disc-type-dollar').classList.toggle('on',t==='dollar');
+  $('disc-amount-label').textContent=t==='percent'?'Percent off (example: 10)':'Dollars off (example: 20)';
+  $('disc-amount').placeholder=t==='percent'?'10':'20';armIdle()}
+async function applyDiscount(){
+  const pin=$('disc-pin').value.trim(),value=parseFloat($('disc-amount').value);
+  const subtotal=Object.values(cart).reduce((s,l)=>s+l.priceNum*l.qty,0);
+  $('discerr').innerHTML='';
+  if(!pin){$('discerr').innerHTML='<div class="err">Staff: enter the PIN.</div>';return}
+  if(!isFinite(value)||value<=0){$('discerr').innerHTML='<div class="err">Enter a discount above 0.</div>';return}
+  if(discType==='percent'&&value>100){$('discerr').innerHTML='<div class="err">Percent cannot be more than 100.</div>';return}
+  if(discType==='dollar'&&value>subtotal){$('discerr').innerHTML='<div class="err">Discount is more than the order total ('+money(subtotal)+').</div>';return}
+  $('disc-apply').disabled=true;$('disc-apply').textContent='Checking PIN…';
+  try{
+    const d=await api('staff-discount-approve',{pin,type:discType,value});
+    discount={type:d.discount.type,value:d.discount.value,token:d.discountToken,label:d.label};
+    closeDiscount();render();
+  }catch(e){$('discerr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
+  finally{$('disc-apply').disabled=false;$('disc-apply').textContent='Apply Discount';$('disc-pin').value=''}
+}
+function removeDiscount(){discount=null;render()}
 function chg(k,d){if(!cart[k])return;cart[k].qty+=d;if(cart[k].qty<=0)delete cart[k];render()}
-function startShop(){mode='shop';registry=null;quote=null;cart={};
+function startShop(){mode='shop';registry=null;quote=null;cart={};discount=null;
   $('regbanner').style.display=$('quotebanner').style.display='none';render();show('shop')}
 async function findReg(){
   const first=$('regfirst').value.trim(),last=$('reglast').value.trim(),code=$('regcode').value.trim();
@@ -259,7 +351,7 @@ async function findReg(){
 async function openReg(code){
   try{
     const d=await api('registry-get',{code});
-    registry=d.registry;mode='registry';quote=null;cart={};
+    registry=d.registry;mode='registry';quote=null;cart={};discount=null;
     registry.items=(registry.items||[]).map(it=>({...it,url:it.link||it.url||('registry:'+it.id),
       image_url:it.image||it.image_url||'',price:typeof it.price==='number'?money(it.price):it.price}));
     $('regbanner').innerHTML=`<b>Registry for ${esc(registry.parents)}</b> (code ${esc(registry.short_code)})<br>
@@ -276,17 +368,23 @@ async function findQuote(){
     quote=d.quote;mode='quote';
     quote.items=quote.items.map(it=>({...it,url:it.url||('item:'+it.itemID),priceNum:it.priceNum??priceNum(it.price)}));
     $('quotehead').innerHTML=`Quote <b>#${esc(quote.quoteNumber)}</b> · Saved at Baby Central under ${esc(quote.customerName||'your name')}`;
-    $('quoteitems').innerHTML=quote.items.map(it=>`<div class="line"><span class="n">${esc(it.name)} × ${it.qty}</span><b>${money(it.priceNum*it.qty)}</b></div>`).join('');
-    $('quotetotal').textContent=money(quote.items.reduce((s,it)=>s+it.priceNum*it.qty,0));
+    $('quoteitems').innerHTML=quote.items.map(it=>`<div class="line"><span class="n">${esc(it.name)} × ${it.qty}</span><b>${money(it.priceNum*it.qty)}</b></div>`).join('')
+      +(quote.discountApplied>0?`<div class="discrow"><span>Staff discount</span><span>-${money(quote.discountApplied)}</span></div>`:'');
+    $('quotetotal').textContent=money(Math.max(0,quote.items.reduce((s,it)=>s+it.priceNum*it.qty,0)-(quote.discountApplied||0)));
     show('quoteview');
   }catch(e){$('quoteerr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
 }
-function addToQuote(){mode='quote';cart={};
+function addToQuote(){mode='quote';cart={};discount=null;
   quote.items.forEach(it=>{cart[keyOf(it)]={...it,qty:it.qty}});
   $('quotebanner').innerHTML=`<b>Adding to your quote #${esc(quote.quoteNumber)}</b><br>
     <span style="font-size:20px;color:#567">Your saved items are already in Your Order. Add more, then send the updated quote to the counter.</span>`;
   $('quotebanner').style.display='block';$('regbanner').style.display='none';render();show('shop')}
 function toCheckout(){
+  const lines=Object.values(cart),subtotal=lines.reduce((s,l)=>s+l.priceNum*l.qty,0),discAmt=discountAmount(subtotal);
+  $('checkoutsummary').innerHTML=`<div class="subtotal"><span>Subtotal</span><span>${money(subtotal)}</span></div>`
+    +(discount?`<div class="discrow"><span>${esc(discount.label)}</span><span>-${money(discAmt)}</span></div>`:'')
+    +`<div class="total"><span>Total before tax</span><span>${money(Math.max(0,subtotal-discAmt))}</span></div>`
+    +(lines.some(l=>l.priceAtCounter)?'<p class="taxnote">Delivery/setup service price is added at the counter.</p>':'');
   if(mode==='quote'&&quote){$('cname').value=quote.customerName||'';$('cphone').value=$('qphone').value}
   $('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter';
   show('checkout')}
@@ -298,17 +396,20 @@ async function submitOrder(){
   if(wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('checkouterr').innerHTML='<div class="err">Please enter your email, or uncheck Email me my quote.</div>';return}
   const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
     itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty,
-    variant:l.variant,variantId:l.variantId,sku:l.sku,ean:l.ean,upc:l.upc}));
+    variant:l.variant,variantId:l.variantId,sku:l.sku,ean:l.ean,upc:l.upc,priceNum:l.priceNum}));
   $('send').disabled=true;$('send').textContent='Sending…';
   try{
     const action=mode==='quote'?'update-quote':'create-quote';
     const d=await api(action,{name,phone,email,note,wantEmail,wantText,items,
+      discountToken:discount?discount.token:undefined,
       mode,registryCode:mode==='registry'?registry.short_code:undefined,
       quoteNumber:mode==='quote'?quote.quoteNumber:undefined});
     $('ordno').textContent='Quote #'+d.quoteNumber;
     let extra='';
     if(d.emailed)extra+='<br>Your quote was sent to your email.';
     if(wantText)extra+='<br>We will text your quote to your cell phone.';
+    if(d.discount)extra+=`<br>Staff discount applied: -${money(d.discount.applied)}.`;
+    if(d.warning)extra+=`<br>${esc(d.warning)}`;
     $('done-text').innerHTML=(mode==='quote'
       ?'Quote updated and sent to the counter.<br>Please go to the counter and give your name or quote number. We will open your updated quote and you pay there.'
       :mode==='registry'
