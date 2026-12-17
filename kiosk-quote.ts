@@ -581,11 +581,25 @@ async function buildSaleLines(items: any[], needPrices = false): Promise<{ lines
 type Discount = { type: "percent" | "dollar"; value: number;
   employeeId?: string; employeeName?: string; sharedPin?: boolean };
 const round2 = (n: number) => Math.round(n * 100) / 100;
+// Mike Dec 17 2026: most discount is 30% off. Percent is capped here;
+// dollar is capped at 30% of the server-priced subtotal at quote time
+// (discountCapError below) — page prices are never trusted for the cap.
+const MAX_DISCOUNT_PERCENT = 30;
+// Most dollars off, rounded DOWN to the cent so it never passes 30%.
+const maxDiscountDollars = (subtotal: number) =>
+  Math.floor(Math.round(subtotal * 100) * MAX_DISCOUNT_PERCENT / 100) / 100;
+function discountCapError(discount: Discount, subtotal: number): string {
+  if (discount.type === "percent" && discount.value > MAX_DISCOUNT_PERCENT)
+    return "Most discount is 30% off. Staff: please remove the discount and enter 30 or less.";
+  if (discount.type === "dollar" && discount.value > maxDiscountDollars(subtotal))
+    return `Most discount is 30% off. On this order the most is $${maxDiscountDollars(subtotal).toFixed(2)}. Staff: please remove the discount and enter that or less.`;
+  return "";
+}
 function parseDiscount(b: any): Discount | null {
   const type = b?.type === "percent" ? "percent" : b?.type === "dollar" ? "dollar" : null;
   const value = round2(Number(b?.value));
   if (!type || !isFinite(value) || value <= 0) return null;
-  if (type === "percent" && value > 100) return null;
+  if (type === "percent" && value > MAX_DISCOUNT_PERCENT) return null;
   if (type === "dollar" && value > 100000) return null;
   return { type, value,
     employeeId: clean(b?.employeeId, 20) || undefined,
@@ -732,8 +746,10 @@ const needName = (req: Request, choices: StaffMember[]) => json(req, {
 async function staffDiscountApprove(req: Request, b: any, ip: string) {
   if (await rateLimited(`discount-pin:${ip}`, 10))
     return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
+  if (b?.type === "percent" && Number(b?.value) > MAX_DISCOUNT_PERCENT)
+    return fail(req, "Most discount is 30% off. Enter 30 or less.");
   const discount = parseDiscount(b);
-  if (!discount) return fail(req, "Enter a discount: percent 1-100, or a dollar amount above $0.");
+  if (!discount) return fail(req, "Enter a discount: percent up to 30, or a dollar amount above $0 (most 30% off).");
   const staff = await verifyStaff(b);
   if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
   if (!staff) {
@@ -758,7 +774,7 @@ async function staffDiscountApprove(req: Request, b: any, ip: string) {
     employeeName: staff.employeeName });
 }
 
-async function consumeDiscountToken(token: unknown): Promise<Discount | null> {
+async function readDiscountToken(token: unknown, consume: boolean): Promise<Discount | null> {
   const t = clean(token, 80);
   if (!t) return null;
   const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
@@ -767,10 +783,18 @@ async function consumeDiscountToken(token: unknown): Promise<Discount | null> {
   if (!data || new Date(data.expires_at).getTime() < Date.now()) return null;
   const discount = parseDiscount(JSON.parse(data.access_token || "{}"));
   if (!discount) return null;
-  // Single use: delete before applying so a replay cannot reuse it.
-  await db.from("kiosk_oauth_tokens").delete().eq("provider", `discount:${t}`);
+  if (consume) {
+    // Single use: delete before applying so a replay cannot reuse it.
+    await db.from("kiosk_oauth_tokens").delete().eq("provider", `discount:${t}`);
+  }
   return discount;
 }
+const peekDiscountToken = (token: unknown) => readDiscountToken(token, false);
+const consumeDiscountToken = (token: unknown) => readDiscountToken(token, true);
+// Server-priced subtotal of built sale lines (only set when a discount
+// is present — buildSaleLines fetches real Lightspeed prices then).
+const linesSubtotal = (lines: any[]) =>
+  round2(lines.reduce((sum, l) => sum + (l._unitPrice || 0) * l.unitQuantity, 0));
 
 // Server-side line prices (page prices are display-only, never trusted
 // for a dollar cap or proportional split).
@@ -809,9 +833,9 @@ async function createUncompletedSale(customerID: string, lines: any[],
     // record creation, which kept 403ing even with admin_purchases
     // scope (quotes 2667/2668 notes-only, Dec 17 2026). Percent on
     // every line = same total as sale-level percent.
-    const subtotal = round2(lines.reduce((sum, l) => sum + (l._unitPrice || 0) * l.unitQuantity, 0));
-    if (discount.type === "dollar" && discount.value > subtotal)
-      throw new Error("Discount is more than the order total. Staff: please re-enter the discount.");
+    const subtotal = linesSubtotal(lines);
+    const capErr = discountCapError(discount, subtotal);
+    if (capErr) throw new Error(capErr);
     expected = discount.type === "percent" ? round2(subtotal * discount.value / 100) : discount.value;
     if (discount.type === "percent") {
       for (const l of lines) l.discountPercent = discount.value / 100;
@@ -926,13 +950,19 @@ async function createQuote(req: Request, b: any, ip: string) {
   if (b.note) notes += ` · ${clean(b.note, 200)}`;
   let discount: Discount | null = null;
   if (b.discountToken) {
-    discount = await consumeDiscountToken(b.discountToken);
+    discount = await peekDiscountToken(b.discountToken);
     if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
-    notes += ` · ${discountLabel(discount)} (${discount.sharedPin || !discount.employeeName ? "shared staff PIN" : "by " + discount.employeeName})`;
   }
 
   const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us and we will add them for you.");
+  if (discount) {
+    const capErr = discountCapError(discount, linesSubtotal(lines));
+    if (capErr) return fail(req, capErr);
+    discount = await consumeDiscountToken(b.discountToken);
+    if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
+    notes += ` · ${discountLabel(discount)} (${discount.sharedPin || !discount.employeeName ? "shared staff PIN" : "by " + discount.employeeName})`;
+  }
   const { customerID, addressSaved } = await findOrCreateCustomer(name, phone, email, address);
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
@@ -1098,11 +1128,17 @@ async function updateQuote(req: Request, b: any, ip: string) {
 
   let discount: Discount | null = null;
   if (b.discountToken) {
-    discount = await consumeDiscountToken(b.discountToken);
+    discount = await peekDiscountToken(b.discountToken);
     if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
   }
   const { lines, unmapped } = await buildSaleLines(items, !!discount);
   if (!lines.length) return fail(req, "These items need help at the counter. Please ask us.");
+  if (discount) {
+    const capErr = discountCapError(discount, linesSubtotal(lines));
+    if (capErr) return fail(req, capErr);
+    discount = await consumeDiscountToken(b.discountToken);
+    if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
+  }
   // Lightspeed: every quote modification gets a NEW saleID.
   const addressSaved = await saveCustomerAddress(customerID, address);
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
@@ -1307,7 +1343,7 @@ Deno.serve(async (req) => {
   } catch (e) {
     console.error(e);
     return fail(req, e instanceof Error &&
-      (e.message.includes("not connected") || e.message.includes("Discount is more"))
+      (e.message.includes("not connected") || e.message.includes("Most discount is 30%"))
       ? e.message : GENERIC, 500);
   }
 });

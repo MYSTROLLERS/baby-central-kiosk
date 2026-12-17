@@ -164,14 +164,14 @@ aside.cart h3{font-size:27px;margin-bottom:14px}.line{display:flex;gap:10px;alig
 
 <div class="overlay" id="disc-overlay"><div class="picker" style="max-width:640px">
 <button class="back" onclick="closeDiscount()">&larr; Back</button>
-<h2>Staff Discount</h2><p class="sub">Staff only. Enter your PIN (same as Lightspeed) — we know who you are from the PIN. Choose percent or dollars, enter the amount for this customer.</p>
+<h2>Staff Discount</h2><p class="sub">Staff only. Enter your PIN (same as Lightspeed) — we know who you are from the PIN. Choose percent or dollars, enter the amount for this customer. <b>Most discount is 30% off.</b></p>
 <div class="chips" id="disc-staff"></div>
 <label>Your PIN</label><input id="disc-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Staff PIN">
 <label>Discount type</label>
 <div class="seg"><button id="disc-type-percent" class="on" onclick="setDiscType('percent')">Percent %</button>
 <button id="disc-type-dollar" onclick="setDiscType('dollar')">Dollars $</button></div>
-<label id="disc-amount-label">Percent off (example: 10)</label>
-<input id="disc-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="10">
+<label id="disc-amount-label">Percent off (most 30 — example: 10)</label>
+<input id="disc-amount" type="number" inputmode="decimal" min="0" max="30" step="any" placeholder="10">
 <div id="discerr"></div>
 <button class="big" id="disc-apply" onclick="applyDiscount()">Apply Discount</button>
 </div></div>
@@ -331,10 +331,15 @@ function selectVariant(i){pickVariant=window._pickVariants[i];
   $('pickadd').disabled=false;$('pickadd').textContent=(mode==='registry'?'Buy This Gift':'Add to Order')+' — '+pickVariant.label;armIdle()}
 function confirmPick(){if(!pickProduct||!pickVariant)return;const p=pickProduct,v=pickVariant;closePicker();addToCart(p,v)}
 function closePicker(){$('overlay').classList.remove('on');pickProduct=null;pickVariant=null;armIdle()}
+const MAX_DISC_PERCENT=30; // Mike Dec 17 2026: most discount is 30% off
+const cartSubtotal=()=>Object.values(cart).reduce((s,l)=>s+l.priceNum*l.qty,0);
+// Most dollars off = 30% of subtotal, rounded DOWN to the cent so the
+// discount can never pass 30% (backend checks the same on real prices).
+const maxDiscDollars=subtotal=>Math.floor(Math.round(subtotal*100)*MAX_DISC_PERCENT/100)/100;
 function discountAmount(subtotal){
   if(!discount)return 0;
   return discount.type==='percent'?Math.round(subtotal*discount.value)/100
-    :Math.min(discount.value,subtotal);
+    :Math.min(discount.value,maxDiscDollars(subtotal));
 }
 function showDiscChoices(choices){
   // Only shown if two workers share one PIN: tap name, PIN stays entered.
@@ -350,16 +355,20 @@ function closeDiscount(){$('disc-overlay').classList.remove('on');
 function setDiscType(t){discType=t;
   $('disc-type-percent').classList.toggle('on',t==='percent');
   $('disc-type-dollar').classList.toggle('on',t==='dollar');
-  $('disc-amount-label').textContent=t==='percent'?'Percent off (example: 10)':'Dollars off (example: 20)';
-  $('disc-amount').placeholder=t==='percent'?'10':'20';armIdle()}
+  const maxD=maxDiscDollars(cartSubtotal());
+  $('disc-amount-label').textContent=t==='percent'
+    ?'Percent off (most 30 — example: 10)'
+    :'Dollars off (most '+money(maxD)+' on this order — 30% off)';
+  $('disc-amount').placeholder=t==='percent'?'10':'20';
+  $('disc-amount').max=t==='percent'?MAX_DISC_PERCENT:maxD;armIdle()}
 async function applyDiscount(){
   const pin=$('disc-pin').value.trim(),value=parseFloat($('disc-amount').value);
-  const subtotal=Object.values(cart).reduce((s,l)=>s+l.priceNum*l.qty,0);
+  const subtotal=cartSubtotal();
   $('discerr').innerHTML='';
   if(!pin){$('discerr').innerHTML='<div class="err">Staff: enter your PIN.</div>';return}
   if(!isFinite(value)||value<=0){$('discerr').innerHTML='<div class="err">Enter a discount above 0.</div>';return}
-  if(discType==='percent'&&value>100){$('discerr').innerHTML='<div class="err">Percent cannot be more than 100.</div>';return}
-  if(discType==='dollar'&&value>subtotal){$('discerr').innerHTML='<div class="err">Discount is more than the order total ('+money(subtotal)+').</div>';return}
+  if(discType==='percent'&&value>MAX_DISC_PERCENT){$('discerr').innerHTML='<div class="err">Most discount is 30% off. Enter 30 or less.</div>';return}
+  if(discType==='dollar'&&value>maxDiscDollars(subtotal)){$('discerr').innerHTML='<div class="err">Most discount is 30% off. On this order the most is '+money(maxDiscDollars(subtotal))+'. Enter that or less.</div>';return}
   $('disc-apply').disabled=true;$('disc-apply').textContent='Checking PIN…';
   try{
     const d=await api('staff-discount-approve',{pin,employeeId:discEmployeeId||undefined,type:discType,value});
@@ -450,6 +459,9 @@ async function submitOrder(){
   if(address.zip&&!/^\d{5}(-\d{4})?$/.test(address.zip)){
     $('checkouterr').innerHTML='<div class="err">Please check the ZIP code. Example: 11223.</div>';return}
   if(wantEmail&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('checkouterr').innerHTML='<div class="err">Please enter your email, or uncheck Email me my quote.</div>';return}
+  if(discount&&discount.type==='dollar'&&discount.value>maxDiscDollars(cartSubtotal())){
+    $('checkouterr').innerHTML='<div class="err">Most discount is 30% off. On this order the most is '
+      +money(maxDiscDollars(cartSubtotal()))+'. Staff: please go back, remove the discount, and enter that or less.</div>';return}
   const items=Object.values(cart).map(l=>({url:l.url&&!l.url.startsWith('item:')&&!l.url.startsWith('registry:')?l.url:undefined,
     itemID:l.itemID,registryItemId:mode==='registry'?l.id:undefined,name:l.name,qty:l.qty,
     variant:l.variant,variantId:l.variantId,sku:l.sku,ean:l.ean,upc:l.upc,priceNum:l.priceNum}));
