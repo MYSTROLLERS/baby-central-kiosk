@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Baby Central — Order in Store</title>
 <script src="config.js"></script>
 <style>
@@ -95,6 +95,102 @@ aside.cart h3{font-size:26px;margin-bottom:8px;flex:none}
  aside.cart{top:84px;max-height:calc(100dvh - 102px);padding:16px 20px}
  .card img{height:140px}
 }
+
+/* iPhone / small phones (Mike Dec 17 2026 video: header overlapped cards,
+   "Order in Store" wrapped, home button crowded, hard to use). Compact
+   one-line header, single-column cards, cart as a bottom bar that expands
+   on tap, big tap targets, one-column checkout. Kiosk portrait (large
+   screen) and register landscape keep the layouts above. */
+.cartbar{display:none}
+@media(max-width:640px){
+ html,body{overflow-x:hidden}
+ header{gap:10px;padding:8px 12px;border-bottom-width:3px;z-index:40}
+ header img{height:40px;max-width:104px;object-fit:contain;flex:none}
+ header>div{flex:1;min-width:0}
+ header h1{font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ header p{display:none}
+ .house{flex:none;width:46px;height:46px;font-size:22px;padding:0;border-radius:13px;border-width:2px}
+ .view{padding:14px 12px 118px}
+ .choices{gap:14px;margin:8px auto}
+ .choice{padding:22px 20px;border-radius:20px;min-height:96px}
+ .choice .t{font-size:26px}.choice .d{font-size:17px}
+ .form{padding:20px 16px;border-radius:18px;margin:4px auto}
+ .form h2{font-size:26px}.form p{font-size:17px}
+ label{font-size:17px;margin:16px 0 6px}
+ input[type=text],input[type=tel],input[type=email],input[type=password],input[type=number]{font-size:17px;padding:13px;border-width:2px;border-radius:13px;min-height:50px}
+ .big{font-size:21px;padding:16px;border-radius:16px;margin-top:20px;min-height:56px}
+ .back{font-size:18px;min-height:46px;padding:8px 0;margin-bottom:6px}
+ .banner{font-size:17px;padding:14px 16px;border-radius:14px}
+ .empty,.err{font-size:17px;padding:16px;border-radius:14px}
+ .addrgrid{grid-template-columns:1fr}
+ .seg{gap:10px}.seg button{font-size:19px;padding:15px;border-width:3px;border-radius:14px;min-height:56px}
+ .check{font-size:18px;gap:12px;min-height:48px}.check input{width:28px;height:28px;flex:none}
+ .consent{font-size:15px}
+ .reghit{font-size:19px;padding:16px;border-radius:14px;min-height:60px}
+ .ordno{font-size:40px}
+ main.shop{grid-template-columns:1fr;gap:14px}
+ .services{grid-template-columns:1fr;gap:12px;margin-bottom:14px}
+ .service{padding:16px;border-radius:16px;border-width:2px}
+ .service .t{font-size:19px}.service .d{font-size:16px}
+ .service .add{min-height:50px;font-size:18px;padding:13px}
+ .searchrow input{font-size:17px}
+ .chips{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:2px 2px 10px;margin:12px -12px 8px;padding-left:12px;padding-right:12px;scrollbar-width:none}
+ .chips::-webkit-scrollbar{display:none}
+ .chip{flex:none;font-size:16px;padding:10px 15px;border-width:2px;min-height:44px}
+ .grid{grid-template-columns:1fr;gap:12px}
+ .card{display:grid;grid-template-columns:92px 1fr;column-gap:13px;row-gap:3px;padding:13px;border-radius:16px;align-items:start}
+ .card img{grid-row:1/6;width:92px;height:92px;border-radius:10px}
+ .card .b{grid-column:2;font-size:14px}
+ .card .n{grid-column:2;font-size:17px}
+ .card .p{grid-column:2;font-size:21px}
+ .card .stock{grid-column:2;font-size:15px}
+ .card .add,.card .purchased{grid-column:2;margin-top:7px}
+ .add{min-height:50px;font-size:18px;padding:13px;border-radius:13px}
+ .purchased{font-size:17px;padding:10px 0}
+ /* Cart = bottom bar. Collapsed: count + Total + Continue always visible.
+    Tap the bar to expand item lines, discount, staff button. */
+ aside.cart{position:fixed;left:0;right:0;bottom:0;top:auto;order:0;z-index:35;
+  border-radius:20px 20px 0 0;padding:8px 14px calc(10px + env(safe-area-inset-bottom));
+  max-height:82dvh;box-shadow:0 -8px 30px rgba(0,0,0,.18)}
+ aside.cart h3{display:none}
+ .cartbar{display:flex;width:100%;align-items:center;gap:8px;background:none;border:none;
+  font-size:18px;font-weight:900;color:#234;padding:8px 2px;min-height:46px;cursor:pointer;text-align:left}
+ .cartbar .grow{flex:1}
+ .cartbar .arrow{font-size:16px;color:#2a7ab8}
+ aside.cart #cartlines,aside.cart #cartdiscount,aside.cart .staffbtn,aside.cart .taxnote{display:none}
+ aside.cart.open #cartlines{display:block;max-height:36dvh;overflow-y:auto}
+ aside.cart.open #cartdiscount{display:block}
+ aside.cart.open .staffbtn{display:block}
+ aside.cart.open .taxnote{display:block}
+ .cartfoot{border-top:none;margin-top:0;padding-top:0}
+ aside.cart:not(.open) .cartfoot{display:flex;align-items:center;gap:12px}
+ aside.cart:not(.open) .total{flex:1;margin-top:0;font-size:20px}
+ aside.cart:not(.open) .big{flex:1.15;width:auto;margin-top:0;padding:14px;font-size:19px;min-height:52px}
+ .line{padding:9px 0}.line .n{font-size:16px}
+ .qty button{width:44px;height:44px;border-width:2px}
+ .total{font-size:22px}
+ .subtotal,.discrow{font-size:18px}
+ .discrow button{min-height:44px;font-size:17px;padding:8px}
+ .staffbtn{font-size:18px;padding:14px;min-height:52px}
+ #send{bottom:calc(10px + env(safe-area-inset-bottom))}
+ .overlay{padding:0}
+ .picker{margin:0;min-height:100dvh;border-radius:0;padding:16px 14px calc(18px + env(safe-area-inset-bottom))}
+ .picker h2{font-size:24px}.picker .sub{font-size:17px;margin-bottom:14px}
+ .vopts{grid-template-columns:1fr 1fr;gap:11px}
+ .vopt{padding:11px;border-width:3px;border-radius:15px;font-size:16px;min-height:64px}
+ .vopt img{height:104px;border-radius:9px;margin-bottom:7px}
+ .vopt .vp{font-size:19px}.vopt .vs{font-size:14px}
+ #pickadd{bottom:calc(10px + env(safe-area-inset-bottom))}
+}
+/* Landscape phones: short screen, keep header one line, narrower cart. */
+@media(orientation:landscape) and (max-height:500px){
+ header{gap:12px;padding:7px 16px}header img{height:38px}
+ header h1{font-size:21px;white-space:nowrap}header p{font-size:14px;white-space:nowrap}
+ .house{width:44px;height:44px;font-size:21px;padding:0}
+ main.shop{grid-template-columns:1fr 300px}
+ aside.cart{top:66px;max-height:calc(100dvh - 80px)}
+ .view{padding:14px 18px}
+}
 @media(min-width:1100px){.choices{grid-template-columns:1fr 1fr 1fr;max-width:1500px}.choice .t{font-size:34px}}
 </style></head><body>
 <header><img src="logo.png" alt="Baby Central"><div><h1>Order in Store</h1><p>Pick your items, pay at the counter</p></div>
@@ -142,7 +238,7 @@ aside.cart h3{font-size:26px;margin-bottom:8px;flex:none}
 <div class="grid" id="grid"></div>
 <div id="more"></div>
 </div>
-<aside class="cart"><h3>Your Order</h3><div id="cartlines"></div>
+<aside class="cart" id="cart"><button class="cartbar" id="cartbar" onclick="toggleCart()" aria-label="Show or hide your order"><span class="grow" id="cartbar-label">Your Order — tap to view</span><span class="arrow" id="cartbar-arrow">&#9650;</span></button><h3>Your Order</h3><div id="cartlines"></div>
 <div class="cartfoot">
 <div id="cartdiscount"></div>
 <button class="staffbtn" id="staff-discount-btn" onclick="openDiscount()">Staff discount (PIN needed)</button>
@@ -206,7 +302,8 @@ aside.cart h3{font-size:26px;margin-bottom:8px;flex:none}
 <script>
 const CFG=window.KIOSK_CONFIG||{};
 let PRODUCTS=[],mode='shop',cat='All',cart={},registry=null,quote=null,idleTimer=null;
-let discount=null,discType='percent',discEmployeeId=''; // {type,value,token,label} staff-approved
+let discount=null,discType='percent',discEmployeeId='',cartOpen=false;
+function toggleCart(){cartOpen=!cartOpen;$('cart').classList.toggle('open',cartOpen);$('cartbar-arrow').innerHTML=cartOpen?'&#9660;':'&#9650;';render();armIdle()} // {type,value,token,label} staff-approved
 // Quick-add services from Mike's Lightspeed system (Dec 17 2026). Codes are
 // exact and sent in payload but NOT shown to customers (Mike Dec 17 2026).
 // Prices are Mike's: both cards say "Delivery, Assembly, Removal Of All Box
@@ -237,7 +334,7 @@ async function api(action,body){
 function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remove('on'));$('v-'+v).classList.add('on');window.scrollTo(0,0);armIdle()}
 function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
-function resetAll(){closePicker();closeDiscount();discount=null;cart={};mode='shop';registry=null;quote=null;$('search').value='';
+function resetAll(){closePicker();closeDiscount();discount=null;cart={};cartOpen=false;$('cart').classList.remove('open');$('cartbar-arrow').innerHTML='&#9650;';mode='shop';registry=null;quote=null;$('search').value='';
   ['cname','cphone','cemail','cstreet','capt','ccity','cstate','czip','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
   $('want-email').checked=$('want-text').checked=false;
   $('regbanner').style.display=$('quotebanner').style.display='none';
@@ -305,9 +402,11 @@ function render(){
     ?`<div class="subtotal"><span>Subtotal</span><span>${money(subtotal)}</span></div>
       <div class="discrow"><span>${esc(discount.label)}</span><span>-${money(discAmt)}
       <button onclick="removeDiscount()" aria-label="Remove discount">Remove</button></span></div>`:'';
-  $('staff-discount-btn').style.display=discount?'none':'block';
+  $('staff-discount-btn').style.display=discount?'none':'';
   $('carttotal').textContent=money(Math.max(0,subtotal-discAmt));
   $('to-checkout').disabled=!lines.length;
+  const count=lines.reduce((n,l)=>n+l.qty,0);
+  $('cartbar-label').textContent=count?('Your Order ('+count+') — tap to '+(cartOpen?'hide':'view')):'Your Order — tap to view';
 }
 function findProduct(k){
   if(mode==='registry'&&registry){const p=registry.items.find(x=>keyOf(x)===k);if(p)return p}
