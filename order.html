@@ -351,6 +351,73 @@ const money=n=>'$'+Number(n||0).toFixed(2);
 const priceNum=p=>parseFloat(String(p||'').replace(/[^0-9.]/g,''))||0;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const keyOf=p=>p.cartKey||((p.url||('item:'+p.itemID))+(p.variantId?'#variant='+p.variantId:''));
+
+// Cart save (Mike Dec 18 2026): do not lose the order if the page reloads
+// or staff step away and come back while entering items. Only the cart and
+// shop/registry/quote context are saved, for 30 minutes of inactivity.
+// Customer name/phone/email/address, staff PINs, customer-search and
+// discount tokens are NEVER saved on this shared kiosk. Idle reset, Done,
+// the house button, and a successful send all clear the saved cart.
+const CART_SAVE_KEY='babyCentralKioskCartV1';
+const CART_SAVE_MAX_AGE_MS=30*60*1000;
+let orderSent=false;
+function cleanLine(l,catalog){
+  if(!l||typeof l!=='object')return null;
+  const qty=Math.floor(Number(l.qty??(catalog?1:NaN)));
+  if(!l.name||!isFinite(qty)||qty<1)return null;
+  const out={name:String(l.name),qty:Math.min(qty,99),
+    priceNum:Math.max(0,Number(l.priceNum)||0)};
+  ['cartKey','url','itemID','id','variant','variantId','sku','ean','upc',
+   'brand','image_url','image','price','link','type','stock','purchased','by','needed_qty','wanted_qty','quantity',
+   'priceAtCounter'].forEach(k=>{if(l[k]!==undefined)out[k]=l[k]});
+  out.cartKey=keyOf(out);
+  return out;
+}
+function cleanCart(saved){
+  const out={};
+  if(saved&&typeof saved==='object')Object.values(saved).forEach(l=>{
+    const c=cleanLine(l);if(c)out[c.cartKey]=c});
+  return out;
+}
+function clearSavedCart(){try{localStorage.removeItem(CART_SAVE_KEY)}catch(e){}}
+function saveCart(){
+  if(orderSent)return;
+  try{
+    if(!Object.keys(cart).length&&mode==='shop'){clearSavedCart();return}
+    localStorage.setItem(CART_SAVE_KEY,JSON.stringify({v:1,savedAt:Date.now(),mode,cart,
+      registry:mode==='registry'&&registry
+        ?{short_code:registry.short_code,parents:registry.parents,
+          items:(registry.items||[]).map(l=>cleanLine(l,true)).filter(Boolean)}:null,
+      quote:mode==='quote'&&quote
+        ?{quoteNumber:quote.quoteNumber,customerName:quote.customerName||'',
+          items:(quote.items||[]).map(cleanLine).filter(Boolean)}:null}));
+  }catch(e){}
+}
+function restoreCart(){
+  let saved=null;
+  try{saved=JSON.parse(localStorage.getItem(CART_SAVE_KEY)||'null')}catch(e){}
+  if(!saved||saved.v!==1||!saved.savedAt
+      ||Date.now()-saved.savedAt>CART_SAVE_MAX_AGE_MS
+      ||!['shop','registry','quote'].includes(saved.mode)){
+    clearSavedCart();return false}
+  if(saved.mode==='registry'&&!saved.registry?.short_code){clearSavedCart();return false}
+  if(saved.mode==='quote'&&!saved.quote?.quoteNumber){clearSavedCart();return false}
+  mode=saved.mode;cart=cleanCart(saved.cart);discount=null;orderSent=false;
+  registry=mode==='registry'?saved.registry:null;
+  quote=mode==='quote'?saved.quote:null;
+  if(mode==='registry'){
+    $('regbanner').innerHTML=`<b>Registry for ${esc(registry.parents)}</b> (code ${esc(registry.short_code)})<br>
+      <span style="font-size:20px;color:#567">Pick gifts, send to the counter, pay there. After you pay we mark them purchased.</span>`;
+    $('regbanner').style.display='block';$('quotebanner').style.display='none';
+  }
+  if(mode==='quote'){
+    $('quotebanner').innerHTML=`<b>Adding to your quote #${esc(quote.quoteNumber)}</b><br>
+      <span style="font-size:20px;color:#567">Your saved items are already in Your Order. Add more, then send the updated quote to the counter.</span>`;
+    $('quotebanner').style.display='block';$('regbanner').style.display='none';
+  }
+  return true;
+}
+addEventListener('pagehide',saveCart);
 async function api(action,body){
   if(!CFG.apiBase) throw new Error('Ordering is not connected yet. Please ask us at the counter.');
   let r;
@@ -366,7 +433,7 @@ async function api(action,body){
 function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.remove('on'));$('v-'+v).classList.add('on');window.scrollTo(0,0);armIdle()}
 function armIdle(){clearTimeout(idleTimer);idleTimer=setTimeout(resetAll,(CFG.idleResetSeconds||180)*1000)}
 ['pointerdown','keydown'].forEach(e=>addEventListener(e,armIdle,{passive:true}));
-function resetAll(){closePicker();closeDiscount();closeCustomerSearch();custToken='';custEmployeeId='';selectedCustomer=null;$('cust-selected').innerHTML='';$('cust-query').value='';$('cust-results').innerHTML='';discount=null;cart={};cartOpen=false;$('cart').classList.remove('open');$('cartbar-arrow').innerHTML='&#9650;';mode='shop';registry=null;quote=null;$('search').value='';
+function resetAll(){orderSent=false;clearSavedCart();closePicker();closeDiscount();closeCustomerSearch();custToken='';custEmployeeId='';selectedCustomer=null;$('cust-selected').innerHTML='';$('cust-query').value='';$('cust-results').innerHTML='';discount=null;cart={};cartOpen=false;$('cart').classList.remove('open');$('cartbar-arrow').innerHTML='&#9650;';mode='shop';registry=null;quote=null;$('search').value='';
   ['cname','cphone','cemail','cstreet','capt','ccity','cstate','czip','cnote','qphone','qnum','regfirst','reglast','regcode'].forEach(i=>$(i).value='');
   $('want-email').checked=$('want-text').checked=false;
   $('regbanner').style.display=$('quotebanner').style.display='none';
@@ -439,6 +506,7 @@ function render(){
   $('to-checkout').disabled=!lines.length;
   const count=lines.reduce((n,l)=>n+l.qty,0);
   $('cartbar-label').textContent=count?('Your Order ('+count+') — tap to '+(cartOpen?'hide':'view')):'Your Order — tap to view';
+  saveCart();
 }
 function findProduct(k){
   if(mode==='registry'&&registry){const p=registry.items.find(x=>keyOf(x)===k);if(p)return p}
@@ -539,7 +607,7 @@ async function applyDiscount(){
 }
 function removeDiscount(){discount=null;render()}
 function chg(k,d){if(!cart[k])return;cart[k].qty+=d;if(cart[k].qty<=0)delete cart[k];render()}
-function startShop(){mode='shop';registry=null;quote=null;cart={};discount=null;
+function startShop(){orderSent=false;mode='shop';registry=null;quote=null;cart={};discount=null;
   $('regbanner').style.display=$('quotebanner').style.display='none';render();show('shop')}
 async function findReg(){
   const first=$('regfirst').value.trim(),last=$('reglast').value.trim(),code=$('regcode').value.trim();
@@ -553,7 +621,7 @@ async function findReg(){
 async function openReg(code){
   try{
     const d=await api('registry-get',{code});
-    registry=d.registry;mode='registry';quote=null;cart={};discount=null;
+    orderSent=false;registry=d.registry;mode='registry';quote=null;cart={};discount=null;
     registry.items=(registry.items||[]).map(it=>({...it,url:it.link||it.url||('registry:'+it.id),
       image_url:it.image||it.image_url||'',price:typeof it.price==='number'?money(it.price):it.price}));
     $('regbanner').innerHTML=`<b>Registry for ${esc(registry.parents)}</b> (code ${esc(registry.short_code)})<br>
@@ -578,7 +646,7 @@ async function findQuote(){
     show('quoteview');
   }catch(e){$('quoteerr').innerHTML=`<div class="err">${esc(e.message)}</div>`}
 }
-function addToQuote(){mode='quote';cart={};discount=null;
+function addToQuote(){orderSent=false;mode='quote';cart={};discount=null;
   quote.items.forEach(it=>{cart[keyOf(it)]={...it,qty:it.qty}});
   $('quotebanner').innerHTML=`<b>Adding to your quote #${esc(quote.quoteNumber)}</b><br>
     <span style="font-size:20px;color:#567">Your saved items are already in Your Order. Add more, then send the updated quote to the counter.</span>`;
@@ -674,6 +742,7 @@ async function submitOrder(){
       customerSearchToken:selectedCustomer?custToken:undefined,
       mode,registryCode:mode==='registry'?registry.short_code:undefined,
       quoteNumber:mode==='quote'?quote.quoteNumber:undefined});
+    orderSent=true;clearSavedCart();cart={};discount=null;
     $('ordno').textContent='Quote #'+d.quoteNumber;
     let extra='';
     if(d.emailed)extra+='<br>Your quote was sent to your email.';
@@ -691,5 +760,6 @@ async function submitOrder(){
   finally{clearTimeout(slowTimer);$('send').disabled=false;$('send').textContent=mode==='quote'?'Send Updated Quote to Counter':'Send Order to Counter'}
 }
 $('cust-query').addEventListener('input',queueCustomerSearch);
+if(restoreCart())show('shop');
 loadCatalog();armIdle();
 </script></body></html>
