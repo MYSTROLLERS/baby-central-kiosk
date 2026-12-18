@@ -158,85 +158,156 @@ async function audit(event: string, rateKey: string, detail: Record<string, unkn
 }
 
 // ---------- Lightspeed OAuth (tokens server-side only) ----------
-let cachedToken = "", cachedTokenExp = 0;
-async function lsToken(): Promise<string> {
-  // Memory cache: previously EVERY Lightspeed call re-read the token row
-  // from Supabase first — a quote with several items paid that DB round
-  // trip a dozen+ times (slow second quote, Dec 17 2026).
-  if (cachedToken && cachedTokenExp > Date.now() + 60_000) return cachedToken;
-  const { data, error } = await db.from("kiosk_oauth_tokens").select("*").eq("provider", "lightspeed").maybeSingle();
-  logDbError("token-lookup", error);
-  if (!data) throw new Error("Lightspeed is not connected yet.");
-  if (new Date(data.expires_at).getTime() > Date.now() + 60_000) {
-    cachedToken = data.access_token; cachedTokenExp = new Date(data.expires_at).getTime();
-    return cachedToken;
-  }
-  const r = await fetchTimeout(`${LS_AUTH}/token`, {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token", client_id: LS_CLIENT_ID,
-      client_secret: LS_CLIENT_SECRET, refresh_token: data.refresh_token,
-    }),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    console.error("kiosk-quote lightspeed refresh failed", r.status, String(e.error ?? "").slice(0, 120));
-    throw new Error("Lightspeed connection expired. Please ask us at the counter.");
-  }
-  const t = await r.json();
-  const { error: saveErr } = await db.from("kiosk_oauth_tokens").update({
-    access_token: t.access_token,
-    refresh_token: t.refresh_token ?? data.refresh_token,
-    expires_at: new Date(Date.now() + (t.expires_in ?? 3600) * 1000).toISOString(),
-    updated_at: new Date().toISOString(),
-  }).eq("provider", "lightspeed");
-  logDbError("token-refresh-save", saveErr);
-  cachedToken = t.access_token;
-  cachedTokenExp = Date.now() + (t.expires_in ?? 3600) * 1000;
-  return cachedToken;
-}
-const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
-
-// Account/shop/employee IDs: env secrets win; otherwise auto-discover from
-// the connected Lightspeed account after OAuth (nobody guesses these numbers).
-// Names/IDs found are shown on the OAuth success page for Mike to confirm,
-// and the one-small-quote test verifies them at the register.
-let cachedAccountId = LS_ACCOUNT_ID, cachedShopId = LS_SHOP_ID, cachedEmployeeId = LS_EMPLOYEE_ID;
-async function accountId(): Promise<string> {
-  if (cachedAccountId) return cachedAccountId;
-  const token = await lsToken();
-  const r = await fetch(`${LS_API}/Account.json`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-  });
-  const body = await r.json().catch(() => ({}));
-  const acct = asArray(body.Account)[0];
-  if (!r.ok || !acct?.accountID) throw new Error(GENERIC);
-  cachedAccountId = String(acct.accountID);
-  return cachedAccountId;
-}
-// Stage-tagged Lightspeed errors: logs name the exact stage + Lightspeed
-// status/message (never tokens/secrets); customers still see GENERIC.
+// Stage-tagged Lightspeed errors: logs name the exact stage + status
+// (never tokens/secrets); customers still see GENERIC.
 class LsError extends Error {
   stage: string; status: number; lsMessage: string;
   constructor(stage: string, status: number, lsMessage: string) {
     super(GENERIC); this.stage = stage; this.status = status; this.lsMessage = lsMessage;
   }
 }
+// SHARED TOKEN RACE (Dec 17 2026 night): kiosk-quote and gift-money
+// share ONE kiosk_oauth_tokens row, and Lightspeed rotates the
+// refresh token on every refresh. If both functions (or two warm
+// isolates) refresh at once, one wins and the other's refresh is
+// rejected and the access token revoked (gift-money search died
+// this way; kiosk had the identical plain-Error code). Now: refresh
+// failure re-reads the row and uses the newer token (retrying the
+// refresh once with it if needed), saves are conditional on the
+// refresh token we used so we never clobber a newer token, a 401
+// invalidates the memory cache and retries once, and every failure
+// is an LsError with a real stage/status for the logs.
+let cachedToken = "", cachedTokenExp = 0;
+let tokenInFlight: Promise<string> | null = null;
+const tokenRowFresh = (row: any) =>
+  row?.access_token && new Date(row.expires_at).getTime() > Date.now() + 60_000;
+function cacheToken(row: any): string {
+  cachedToken = row.access_token;
+  cachedTokenExp = new Date(row.expires_at).getTime();
+  return cachedToken;
+}
+async function readTokenRow(): Promise<any> {
+  const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", "lightspeed").maybeSingle();
+  logDbError("token-lookup", error);
+  if (!data) throw new LsError("token-lookup", 0, "no lightspeed token row");
+  return data;
+}
+async function refreshOnce(refreshToken: string) {
+  try {
+    const r = await fetchTimeout(`${LS_AUTH}/token`, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token", client_id: LS_CLIENT_ID,
+        client_secret: LS_CLIENT_SECRET, refresh_token: refreshToken,
+      }),
+    });
+    const body = await r.json().catch(() => ({}));
+    return { ok: r.ok && !!body.access_token, status: r.status, body,
+      err: clean(body?.error_description ?? body?.error ?? "", 160) };
+  } catch (e: any) {
+    return { ok: false, status: 0, body: null as any,
+      err: clean(e?.message ?? "refresh fetch failed", 160) };
+  }
+}
+async function saveRefreshed(usedRefresh: string, t: any): Promise<string> {
+  const expiresAt = new Date(Date.now() + (t.expires_in ?? 3600) * 1000).toISOString();
+  // Conditional save: only if nobody else rotated since we read.
+  const { data: saved, error } = await db.from("kiosk_oauth_tokens").update({
+    access_token: t.access_token, refresh_token: t.refresh_token ?? usedRefresh,
+    expires_at: expiresAt, updated_at: new Date().toISOString(),
+  }).eq("provider", "lightspeed").eq("refresh_token", usedRefresh).select("provider");
+  logDbError("token-refresh-save", error);
+  if (!error && !(saved?.length)) {
+    // Another isolate/function saved a newer token first; prefer it.
+    const row = await readTokenRow().catch(() => null);
+    if (tokenRowFresh(row)) return cacheToken(row);
+    console.error("kiosk-quote token save raced; using own refreshed token without overwriting");
+  }
+  cachedToken = t.access_token;
+  cachedTokenExp = new Date(expiresAt).getTime();
+  return cachedToken;
+}
+async function lsTokenInner(force: boolean, failedToken: string): Promise<string> {
+  const row = await readTokenRow();
+  // Row may already hold a newer token than the one that just failed
+  // (gift-money refreshed it) — use it instead of refreshing again.
+  if (tokenRowFresh(row) && (!force || row.access_token !== failedToken))
+    return cacheToken(row);
+  let usedRefresh = row.refresh_token;
+  let attempt = await refreshOnce(usedRefresh);
+  if (attempt.ok) return saveRefreshed(usedRefresh, attempt.body);
+  console.error("kiosk-quote lightspeed stage=token-refresh status=" + attempt.status,
+    "message=" + attempt.err);
+  // Lost a rotation race? Give the winner a moment to save, re-read,
+  // and use/retry with the newer token exactly once.
+  await new Promise((r) => setTimeout(r, 700));
+  const row2 = await readTokenRow().catch(() => null);
+  if (row2 && row2.refresh_token !== usedRefresh) {
+    if (tokenRowFresh(row2)) return cacheToken(row2);
+    usedRefresh = row2.refresh_token;
+    attempt = await refreshOnce(usedRefresh);
+    if (attempt.ok) return saveRefreshed(usedRefresh, attempt.body);
+    console.error("kiosk-quote lightspeed stage=token-refresh-retry status=" + attempt.status,
+      "message=" + attempt.err);
+  } else if (tokenRowFresh(row2) && row2.access_token !== failedToken) {
+    return cacheToken(row2);
+  }
+  throw new LsError("token-refresh", attempt.status,
+    attempt.err || "Lightspeed connection expired");
+}
+async function lsToken(force = false, failedToken = ""): Promise<string> {
+  if (!force && cachedToken && cachedTokenExp > Date.now() + 60_000) return cachedToken;
+  if (tokenInFlight) return tokenInFlight; // one refresh per isolate
+  tokenInFlight = lsTokenInner(force, failedToken)
+    .finally(() => { tokenInFlight = null; });
+  return tokenInFlight;
+}
+const asArray = (v: any) => (Array.isArray(v) ? v : v ? [v] : []);
+// Account/shop/employee IDs: env secrets win; otherwise auto-discover
+// from the connected Lightspeed account after OAuth.
+let cachedAccountId = LS_ACCOUNT_ID, cachedShopId = LS_SHOP_ID,
+  cachedEmployeeId = LS_EMPLOYEE_ID;
+async function accountId(): Promise<string> {
+  if (cachedAccountId) return cachedAccountId;
+  let token = await lsToken();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetchTimeout(`${LS_API}/Account.json`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    });
+    const body = await r.json().catch(() => ({}));
+    const acct = asArray(body.Account)[0];
+    if (r.ok && acct?.accountID) {
+      cachedAccountId = String(acct.accountID);
+      return cachedAccountId;
+    }
+    const msg = clean(body?.message ?? body?.error ?? JSON.stringify(body), 300);
+    console.error("kiosk-quote lightspeed stage=account-discover status=" + r.status,
+      "message=" + msg);
+    if (r.status === 401 && attempt === 0) { token = await lsToken(true, token); continue; }
+    throw new LsError("account-discover", r.status, msg);
+  }
+  throw new LsError("account-discover", 0, "unreachable");
+}
 async function ls(path: string, init: RequestInit = {}, stage = path.split("?")[0]): Promise<any> {
-  const token = await lsToken();
   const acct = await accountId();
-  const r = await fetchTimeout(`${LS_API}/Account/${acct}/${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-  });
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) {
+  let token = await lsToken();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await fetchTimeout(`${LS_API}/Account/${acct}/${path}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+    });
+    const body = await r.json().catch(() => ({}));
+    if (r.ok) return body;
     const msg = clean(body?.message ?? body?.error ?? JSON.stringify(body), 300);
     console.error("kiosk-quote lightspeed stage=" + stage, "path=" + path.split("?")[0],
       "status=" + r.status, "message=" + msg);
+    // Stale/rotated access token: drop cache, take the row's newer
+    // token or refresh, retry the request exactly once.
+    if (r.status === 401 && attempt === 0) { token = await lsToken(true, token); continue; }
     throw new LsError(stage, r.status, msg);
   }
-  return body;
+  throw new LsError(stage, 0, "unreachable");
 }
 const notArchived = (x: any) => x && x.archived !== true && x.archived !== "true";
 async function shopId(): Promise<string> {
@@ -1494,8 +1565,9 @@ Deno.serve(async (req) => {
     }
   } catch (e) {
     console.error(e);
-    return fail(req, e instanceof Error &&
-      (e.message.includes("not connected") || e.message.includes("Most discount is 30%"))
+    return fail(req, e instanceof LsError && e.stage === "token-lookup"
+      ? "Lightspeed is not connected yet."
+      : e instanceof Error && e.message.includes("Most discount is 30%")
       ? e.message : GENERIC, 500);
   }
 });
