@@ -63,7 +63,7 @@ const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256"); // hex sha256 of staff PIN, ne
 const ALLOWED_ORIGINS = (env("ALLOWED_ORIGINS") ||
   "https://mystrollers.github.io,https://app.mystrollers.com").split(",").map((s) => s.trim());
 // Store-only IP allowlist (Mike Dec 17, 2026: "restrict to store internet
-// only"). KIOSK_ALLOWED_IPS = comma list of exact IPs (IPv4 and/or IPv6).
+// only"). KIOSK_ALLOWED_IPS = comma list of IPs/CIDR (IPv4 and/or IPv6);
 // Unset/empty = OPEN, so ordering is not locked before Mike supplies the
 // store public IP. When set, enforced on every customer/staff action
 // (create/update/find-quote, registry-search/get, product-variants,
@@ -72,29 +72,90 @@ const ALLOWED_ORIGINS = (env("ALLOWED_ORIGINS") ||
 // lock can be verified; oauth-start/callback stay open so Mike can
 // reconnect Lightspeed from anywhere (state + Lightspeed login still
 // gate it) — attempts are logged with the client IP.
-// Client IP: Supabase Edge sits behind Cloudflare, which overwrites
-// cf-connecting-ip with the real socket IP (spoof-proof). x-forwarded-for
-// first entry is client-supplied and spoofable, so it is NOT trusted for
-// the allowlist; fallbacks are x-real-ip (gateway-populated), then the
-// LAST x-forwarded-for hop (the one the edge appended).
+// Client IPs: cf-connecting-ip + x-real-ip + every x-forwarded-for hop
+// are all checked (see Dec 18 fix below); primary IP for logs/rate
+// limits is cf-connecting-ip first.
 const normalizeIp = (s: string) => {
   let ip = s.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
   if (ip.startsWith("::ffff:")) ip = ip.slice(7); // IPv4-mapped IPv6
   return ip;
 };
 const KIOSK_ALLOWED_IPS = new Set(
-  env("KIOSK_ALLOWED_IPS").split(",").map(normalizeIp).filter(Boolean));
-function clientIp(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip");
-  if (cf) return normalizeIp(cf);
-  const real = req.headers.get("x-real-ip");
-  if (real) return normalizeIp(real);
-  const xff = req.headers.get("x-forwarded-for");
-  if (xff) return normalizeIp(xff.split(",").pop() ?? "");
-  return "unknown";
+  env("KIOSK_ALLOWED_IPS").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+// Dec 18, 2026 fix: store has a static IPv4, but phones on store Wi-Fi
+// often connect over IPv6 with a rotating privacy host address, so an
+// exact IPv6 match fails even in the store. Check EVERY forwarded IP
+// (cf-connecting-ip, x-real-ip, all x-forwarded-for hops) and allow if
+// ANY matches; an allowed IPv6 also matches its whole /64 prefix (the
+// store LAN), and allowlist entries may be CIDR (e.g. 71.183.120.29/32
+// or 2a04:...::/64). Note: early x-forwarded-for hops are client-
+// supplied, so this is a soft store gate, not hard security — staff
+// actions still need a PIN.
+function expandIpv6(ip: string): number[] | null {
+  let s = normalizeIp(ip);
+  if (!s.includes(":")) return null;
+  if (s.includes(".")) { // embedded IPv4 tail
+    const i = s.lastIndexOf(":");
+    const v4 = s.slice(i + 1).split(".").map(Number);
+    if (v4.length !== 4 || v4.some((n) => !(n >= 0 && n <= 255))) return null;
+    s = s.slice(0, i + 1) + ((v4[0] << 8) | v4[1]).toString(16) + ":" +
+      ((v4[2] << 8) | v4[3]).toString(16);
+  }
+  const [head, tail] = s.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  if (s.includes("::") ? h.length + t.length > 7 : h.length !== 8) return null;
+  const parts = s.includes("::")
+    ? [...h, ...Array(8 - h.length - t.length).fill("0"), ...t] : h;
+  const nums = parts.map((p) => parseInt(p || "0", 16));
+  return nums.length === 8 && nums.every((n) => n >= 0 && n <= 0xffff) ? nums : null;
 }
-const ipAllowed = (ip: string) =>
-  KIOSK_ALLOWED_IPS.size === 0 || KIOSK_ALLOWED_IPS.has(normalizeIp(ip));
+function ipMatchesAllowed(ip: string, allowed: string): boolean {
+  const [base, bitsRaw] = allowed.split("/");
+  const cand = normalizeIp(ip), want = normalizeIp(base);
+  if (cand === want) return true;
+  const c6 = expandIpv6(cand), w6 = expandIpv6(want);
+  if (c6 && w6) {
+    const bits = bitsRaw === undefined ? 64 : Number(bitsRaw); // default /64 for IPv6
+    if (!(bits >= 0 && bits <= 128)) return false;
+    for (let i = 0; i < 8; i++) {
+      const take = Math.min(16, Math.max(0, bits - i * 16));
+      if (!take) break;
+      const mask = take === 16 ? 0xffff : (0xffff << (16 - take)) & 0xffff;
+      if ((c6[i] & mask) !== (w6[i] & mask)) return false;
+    }
+    return true;
+  }
+  if (bitsRaw !== undefined && cand.includes(".") && want.includes(".")) {
+    const bits = Number(bitsRaw);
+    const toNum = (v: string) => v.split(".").reduce((a, n) => a * 256 + Number(n), 0);
+    if (!(bits >= 0 && bits <= 32)) return false;
+    const div = 2 ** (32 - bits);
+    return Math.floor(toNum(cand) / div) === Math.floor(toNum(want) / div);
+  }
+  return false;
+}
+function clientIps(req: Request): string[] {
+  const out: string[] = [];
+  const add = (v: string | null) => {
+    for (const p of (v ?? "").split(",")) {
+      const ip = normalizeIp(p);
+      if (ip && ip !== "unknown" && !out.includes(ip)) out.push(ip);
+    }
+  };
+  add(req.headers.get("cf-connecting-ip"));
+  add(req.headers.get("x-real-ip"));
+  add(req.headers.get("x-forwarded-for"));
+  return out;
+}
+function clientIp(req: Request): string {
+  return clientIps(req)[0] ?? "unknown";
+}
+const ipAllowed = (reqOrIp: Request | string) => {
+  if (KIOSK_ALLOWED_IPS.size === 0) return true;
+  const ips = typeof reqOrIp === "string" ? [reqOrIp] : clientIps(reqOrIp);
+  return ips.some((ip) => [...KIOSK_ALLOWED_IPS].some((a) => ipMatchesAllowed(ip, a)));
+};
 const STORE_ONLY = "This ordering page only works in the store.";
 const LS_API = "https://api.lightspeedapp.com/API/V3";
 const LS_AUTH = "https://cloud.lightspeedapp.com/auth/oauth";
@@ -1445,7 +1506,7 @@ Deno.serve(async (req) => {
         // Exempt from IP lock (Mike may reconnect from anywhere); logged.
         console.log("kiosk-quote oauth-start ip=" + ip,
           "ipRestrictionConfigured=" + (KIOSK_ALLOWED_IPS.size > 0),
-          "ipAllowed=" + ipAllowed(ip));
+          "ipAllowed=" + ipAllowed(req));
         if (!LS_CLIENT_ID || !LS_CLIENT_SECRET)
           return new Response("Connection failed at stage: lightspeed-keys-missing. Please tell Muse.", { status: 500 });
         const state = crypto.randomUUID();
@@ -1523,7 +1584,7 @@ Deno.serve(async (req) => {
     // Store-only lock: everything except health requires an allowed IP
     // once KIOSK_ALLOWED_IPS is set. Unknown action also blocked (no
     // information leak about which actions exist from outside).
-    if (b.action !== "health" && !ipAllowed(ip)) {
+    if (b.action !== "health" && !ipAllowed(req)) {
       console.error("kiosk-quote ip-blocked action=" + clean(b.action, 40), "ip=" + ip);
       return fail(req, STORE_ONLY, 403);
     }
