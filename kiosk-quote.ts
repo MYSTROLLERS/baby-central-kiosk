@@ -5,7 +5,8 @@
 //   health | create-quote | find-quote | update-quote |
 //   registry-search | registry-get | staff-confirm-purchased |
 //   staff-list | staff-pin-setup | staff-pin-active |
-//   staff-discount-approve (worker PIN -> one-time discount token)
+//   staff-discount-approve (worker PIN -> one-time discount token) |
+//   staff-customer-unlock/search/select (PIN-gated customer lookup)
 // GET ?action=oauth-start / oauth-callback  (Mike authorizes Lightspeed once)
 //
 // Flow: customer orders on kiosk -> uncompleted Sale + Quote in Lightspeed
@@ -470,6 +471,143 @@ async function findOrCreateCustomer(name: string, phone: string, email: string,
     }),
   }, "customer-create");
   return { customerID: String(created.Customer.customerID), addressSaved: true };
+}
+
+
+// ---------- staff customer search (Mike Dec 17 2026) ----------
+// Kiosk is public, so customer lookup is PIN-gated: worker/shared PIN
+// unlocks a 10-minute server-side token. Search results are masked
+// (phone last 4, email first letter + domain); full details are only
+// returned on select. Lightspeed Customer docs + Searching tutorial
+// (checked Dec 17 2026): Customer.json, scope employee:customers
+// (already in oauth-start), name fields filter with ~,%text% (like),
+// Contact relation searched via Contact.email / Contact.mobile /
+// Contact.phoneHome / Contact.phoneWork with load_relations=["Contact"].
+type CustomerSearchAuth = StaffAuth & { expiresAt: number };
+async function readCustomerSearchToken(token: unknown): Promise<CustomerSearchAuth | null> {
+  const t = clean(token, 80);
+  if (!t) return null;
+  const { data, error } = await db.from("kiosk_oauth_tokens").select("*")
+    .eq("provider", `customer-search:${t}`).maybeSingle();
+  logDbError("customer-search-token-lookup", error);
+  if (!data || new Date(data.expires_at).getTime() < Date.now()) return null;
+  try { return JSON.parse(data.access_token || "{}"); } catch { return null; }
+}
+async function staffCustomerUnlock(req: Request, b: any, ip: string) {
+  if (await rateLimited(`customer-search-pin:${ip}`, 10))
+    return fail(req, "Too many PIN tries. Please wait or ask at the counter.", 429);
+  const staff = await verifyStaff(b);
+  if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
+  if (!staff) {
+    await audit("customer-search-pin-wrong", `customer-search-pin:${ip}`,
+      { employeeId: clean(b.employeeId, 20) || undefined });
+    return fail(req, "Wrong PIN. If your PIN is not set up yet, use the shared PIN or set it up on the staff setup page.", 403);
+  }
+  const token = crypto.randomUUID();
+  const auth: CustomerSearchAuth = { ...staff, expiresAt: Date.now() + 10 * 60_000 };
+  const { error } = await db.from("kiosk_oauth_tokens").upsert({
+    provider: `customer-search:${token}`, access_token: JSON.stringify(auth),
+    expires_at: new Date(auth.expiresAt).toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  if (error) { logDbError("customer-search-token-save", error); return fail(req, GENERIC, 500); }
+  await audit("customer-search-unlocked", `customer-search:${ip}`,
+    { employeeId: staff.employeeId, employeeName: staff.employeeName, sharedPin: staff.sharedPin });
+  return json(req, { ok: true, customerSearchToken: token, employeeName: staff.employeeName });
+}
+const customerPhones = (c: any) => asArray(c?.Contact?.Phones?.ContactPhone)
+  .map((x: any) => clean(x.number, 40)).filter(Boolean);
+const customerEmails = (c: any) => asArray(c?.Contact?.Emails?.ContactEmail)
+  .map((x: any) => clean(x.address, 200)).filter(Boolean);
+const maskPhone = (v: string) => { const d = digits(v); return d ? `***-***-${d.slice(-4)}` : ""; };
+const maskEmail = (v: string) => {
+  const [local, domain] = v.split("@");
+  return local && domain ? `${local.slice(0, 1)}***@${domain}` : "";
+};
+function customerSummary(c: any) {
+  const a = parseAddress(asArray(c?.Contact?.Addresses?.ContactAddress)[0] ?? {});
+  return {
+    customerId: String(c.customerID),
+    name: [c.firstName, c.lastName].map((x: any) => clean(x, 80)).filter(Boolean).join(" ") || clean(c.company, 120),
+    company: clean(c.company, 120),
+    phoneMasked: maskPhone(customerPhones(c)[0] ?? ""),
+    emailMasked: maskEmail(customerEmails(c)[0] ?? ""),
+    city: a.city, state: a.state, zip: a.zip,
+  };
+}
+function customerFull(c: any) {
+  const phones = customerPhones(c), emails = customerEmails(c);
+  return {
+    customerId: String(c.customerID),
+    name: [c.firstName, c.lastName].map((x: any) => clean(x, 80)).filter(Boolean).join(" ") || clean(c.company, 120),
+    phone: digits(phones.find((x) => digits(x).length === 10) ?? phones[0] ?? ""),
+    email: emails[0] ?? "",
+    address: parseAddress(asArray(c?.Contact?.Addresses?.ContactAddress)[0] ?? {}),
+  };
+}
+const likeValue = (v: string) => encodeURIComponent(`~,%${v.replace(/[%|,]/g, " ").trim()}%`);
+async function staffCustomerSearch(req: Request, b: any, ip: string) {
+  const auth = await readCustomerSearchToken(b.customerSearchToken);
+  if (!auth) return fail(req, "Staff customer search expired. Staff: please enter the PIN again.", 403);
+  if (await rateLimited(`customer-search:${ip}`, 120))
+    return fail(req, "Too many customer searches. Please wait a little.", 429);
+  const q = clean(b.query, 80);
+  const qDigits = digits(q);
+  if (q.length < 3 && qDigits.length < 4)
+    return fail(req, "Type at least 3 letters, or the last 4 digits of the phone number.");
+  const base = `Customer.json?load_relations=["Contact"]&archived=false&limit=20&`;
+  const queries: string[] = [];
+  if (qDigits.length >= 4 && q.replace(/[\d\s()+-]/g, "").length === 0) {
+    // Stored formatting varies; last-4 like-search catches most formats,
+    // exact digit match is then verified in code below.
+    for (const f of ["Contact.mobile", "Contact.phoneHome", "Contact.phoneWork"])
+      queries.push(`${base}${f}=${likeValue(qDigits.slice(-4))}`);
+  } else if (q.includes("@")) {
+    queries.push(`${base}Contact.email=${likeValue(q.toLowerCase())}`);
+  } else {
+    for (const token of q.toLowerCase().split(/\s+/).filter((x) => x.length >= 2).slice(0, 3))
+      for (const f of ["firstName", "lastName", "company"])
+        queries.push(`${base}${f}=${likeValue(token)}`);
+    if (q.includes(".")) queries.push(`${base}Contact.email=${likeValue(q.toLowerCase())}`);
+  }
+  const pages = await Promise.all(queries.map((u) => ls(u, {}, "customer-search").catch(() => null)));
+  const byId = new Map<string, any>();
+  for (const d of pages) for (const c of asArray(d?.Customer))
+    if (c.customerID && notArchived(c)) byId.set(String(c.customerID), c);
+  const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const scored = [...byId.values()].map((c) => {
+    const name = [c.firstName, c.lastName, c.company].join(" ").toLowerCase();
+    const emails = customerEmails(c).join(" ").toLowerCase();
+    const phones = customerPhones(c).map(digits);
+    let score = 0;
+    if (qDigits.length >= 4 && phones.some((x) => x.endsWith(qDigits))) score += 100;
+    if (emails.includes(q.toLowerCase())) score += 80;
+    for (const t of tokens) {
+      if (name.split(/\s+/).includes(t)) score += 30;
+      else if (name.includes(t)) score += 15;
+      if (emails.includes(t)) score += 10;
+    }
+    return { c, score };
+  }).filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || String(a.c.lastName).localeCompare(String(b.c.lastName)))
+    .slice(0, 12);
+  await audit("customer-search", `customer-search:${ip}`,
+    { employeeId: auth.employeeId, employeeName: auth.employeeName,
+      queryKind: qDigits.length >= 4 && !/[a-z@]/i.test(q) ? "phone" : q.includes("@") ? "email" : "name",
+      results: scored.length });
+  return json(req, { ok: true, customers: scored.map((x) => customerSummary(x.c)) });
+}
+async function staffCustomerSelect(req: Request, b: any, ip: string) {
+  const auth = await readCustomerSearchToken(b.customerSearchToken);
+  if (!auth) return fail(req, "Staff customer search expired. Staff: please enter the PIN again.", 403);
+  const customerId = clean(b.customerId, 20);
+  if (!/^\d+$/.test(customerId)) return fail(req, "Please pick a customer from the list.");
+  const d = await ls(`Customer/${customerId}.json?load_relations=["Contact"]`, {}, "customer-select")
+    .catch(() => null);
+  if (!d?.Customer || !notArchived(d.Customer)) return fail(req, "Customer not found. Please search again.", 404);
+  await audit("customer-selected", `customer-search:${ip}`,
+    { employeeId: auth.employeeId, employeeName: auth.employeeName, customerId });
+  return json(req, { ok: true, customer: customerFull(d.Customer) });
 }
 
 // ---------- item mapping: variant sku/ean -> Retail itemID ----------
@@ -963,7 +1101,18 @@ async function createQuote(req: Request, b: any, ip: string) {
     if (!discount) return fail(req, "Staff discount expired. Staff: please enter the PIN and discount again.", 403);
     notes += ` · ${discountLabel(discount)} (${discount.sharedPin || !discount.employeeName ? "shared staff PIN" : "by " + discount.employeeName})`;
   }
-  const { customerID, addressSaved } = await findOrCreateCustomer(name, phone, email, address);
+  let customerID = "", addressSaved = true;
+  if (b.customerId) {
+    // Staff picked this exact Lightspeed customer (PIN search): attach
+    // that record, never a phone-match duplicate. Token must be live.
+    const auth = await readCustomerSearchToken(b.customerSearchToken);
+    if (!auth || !/^\d+$/.test(clean(b.customerId, 20)))
+      return fail(req, "Staff customer search expired. Staff: please search and pick the customer again.", 403);
+    customerID = clean(b.customerId, 20);
+    addressSaved = await saveCustomerAddress(customerID, address);
+  } else {
+    ({ customerID, addressSaved } = await findOrCreateCustomer(name, phone, email, address));
+  }
   const { saleID, discountApplied, discountWarning } = await createUncompletedSale(customerID, lines, discount);
   if (discountWarning) notes += ` · DISCOUNT NOT APPLIED (${discount ? discountLabel(discount) : ""}) — add at counter`;
   const q = await ls("Quote.json", {
@@ -1335,6 +1484,9 @@ Deno.serve(async (req) => {
       case "update-quote": return await updateQuote(req, b, ip);
       case "staff-confirm-purchased": return await staffConfirm(req, b, ip);
       case "staff-discount-approve": return await staffDiscountApprove(req, b, ip);
+      case "staff-customer-unlock": return await staffCustomerUnlock(req, b, ip);
+      case "staff-customer-search": return await staffCustomerSearch(req, b, ip);
+      case "staff-customer-select": return await staffCustomerSelect(req, b, ip);
       case "staff-list": return await staffListAction(req);
       case "staff-pin-setup": return await staffPinSetup(req, b, ip);
       case "staff-pin-active": return await staffPinActive(req, b, ip);
