@@ -1,10 +1,19 @@
-<!-- OWN SIGNAGE TEST Dec 21, 2026. Test page for Mike phone, not a live screen. Video file doona-x-sage.mp4 sits next to this page. -->
+<!-- OWN SIGNAGE APP (PWA) Dec 21, 2026. Test page signage-test.html. Video file doona-x-sage.mp4 sits next to this page. -->
 <!DOCTYPE html>
 <!-- v5-how-everywhere 2026-12-17: ALL registry links -> How It Works (#how); safe edge margins; external links target=_top (mystrollers.com blocks framing) -->
 <html lang="en"><head><meta charset="utf-8">
-<meta name="robots" content="noindex,nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Baby Central — Own Signage Sample</title>
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b5e6b">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baby Central">
+
 <style>
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden}
@@ -303,4 +312,31 @@ window.addEventListener('resize',function(){label();arm();}); label();
 if(['#home','#gear','#doona','#start'].indexOf(location.hash)>=0){
   attract=false; show(location.hash.slice(1));
 } else { arm(); }
-</script></body></html>
+</script>
+<script>
+/* APP MODE Dec 21, 2026: service worker (offline start) + screen Wake Lock.
+   No fullscreen-on-touch: external links leave this page in the same tab,
+   and browsers drop/reject fullscreen around navigation; installed-app
+   display:fullscreen in the manifest is the reliable route. */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function(){
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
+}
+var wakeLock = null;
+function keepAwake(){
+  if (!('wakeLock' in navigator) || wakeLock) return;
+  navigator.wakeLock.request('screen').then(function(lock){
+    wakeLock = lock;
+    lock.addEventListener('release', function(){ wakeLock = null; });
+  }).catch(function(){});
+}
+keepAwake();
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState === 'visible') keepAwake();
+});
+['touchstart','mousedown','keydown'].forEach(function(e){
+  document.addEventListener(e, keepAwake, {passive:true});
+});
+</script>
+</body></html>
