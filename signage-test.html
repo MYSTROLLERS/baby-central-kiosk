@@ -153,6 +153,12 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  background:rgba(11,79,92,.88);color:#fff;font-weight:800;font-size:min(3vw,30px);
  padding:1vh 5vw;border-radius:999px;pointer-events:none;white-space:nowrap}
 @media (orientation:landscape){
+ /* Dell Doona rotation Dec 21, 2026 (Mike): portrait video centered
+    full-height in Baby Central striped frame; pill sits on the stripes
+    at bottom-right, never over the video's baked-in header/footer text. */
+ #doona{background:repeating-linear-gradient(90deg,#f6c6d9 0 90px,#bfe0ea 90px 180px,#f9e7a8 180px 270px,#c9e8d2 270px 360px)}
+ #doona video{width:auto;height:100dvh;max-width:100vw;box-shadow:0 0 60px rgba(0,0,0,.35)}
+ #doona .tapnote{left:auto;right:3vw;transform:none;bottom:3.5vh;font-size:min(1.5vw,30px);padding:1.6vh 2.6vw}
  /* Dell pills top-right, matching live OptiSigns Dell design */
  .dell-links{position:fixed;top:3vh;right:3vw;width:min(31vw,600px);z-index:60;margin:0}
  #gear{background:linear-gradient(180deg,#f4eed9 0%,#ececcf 35%,#e2e6c6 68%,#d3dab6 100%);padding:2vh 4vw 3vh}
@@ -255,13 +261,14 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 
 <section id="doona" class="view" aria-label="Doona X video">
  <video id="doonavid" src="doona-x-sage.mp4" muted playsinline preload="auto"></video>
- <div class="tapnote">TOUCH TO START</div>
+ <div class="tapnote" id="tapnote">TOUCH TO START</div>
 </section>
 
 <script>
-/* OWN SIGNAGE Dec 21, 2026. Portrait: attract rotation Start 20s -> Doona
-   video -> Start, looping while nobody touches. Any touch stops rotation.
-   Landscape (Dell): no rotation, static Start like today.
+/* OWN SIGNAGE Dec 21, 2026. Attract rotation on BOTH screens (Mike
+   Dec 21: Doona changes on the Dell too): Start 20s -> Doona video ->
+   Start, looping while nobody touches. Any touch/click stops rotation
+   and returns to Start.
    Idle 180s on any internal page -> back to Start, rotation resumes.
    External pages (registry/order/gift/mystrollers.com) open in this same
    tab; once there, this page cannot pull the screen back — browser Back
@@ -280,7 +287,7 @@ function show(id){
 function arm(){
   clearTimeout(idle);
   if(current==='doona'){ return; } /* video 'ended' drives next step */
-  if(current==='start' && attract && portrait()){
+  if(current==='start' && attract){
     idle=setTimeout(function(){show('doona')},20000);
   } else if(current==='start'){
     idle=setTimeout(function(){attract=true;arm();},180000);
@@ -303,8 +310,9 @@ document.addEventListener('mousemove',function(){
   var n=Date.now(); if(n-lastMove>5000){lastMove=n; if(current!=='doona')arm();}
 },{passive:true});
 function label(){
-  document.getElementById('startbtn').textContent =
-    window.matchMedia('(orientation: landscape)').matches ? 'CLICK TO START' : 'TOUCH TO START';
+  var t = window.matchMedia('(orientation: landscape)').matches ? 'CLICK TO START' : 'TOUCH TO START';
+  document.getElementById('startbtn').textContent = t;
+  document.getElementById('tapnote').textContent = t;
 }
 window.addEventListener('resize',function(){label();arm();}); label();
 /* Hash routes for testing/screenshots: #home #gear #doona #start.
