@@ -129,11 +129,13 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 
 .dell-links{display:none}
 @media (orientation:landscape){
- .dell-links{grid-column:1;grid-row:5;justify-self:center;width:min(33vw,620px);display:flex;gap:1vw;margin-top:2vh}
- .dell-links a{flex:1;text-align:center;color:#fff;text-decoration:none;font-weight:800;font-size:min(1.3vw,25px);padding:1.7vh .6vw;border-radius:999px;letter-spacing:.02em;box-shadow:0 6px 16px rgba(0,0,0,.16)}
+ /* Mike Dec 21, 2026: SHOP IN STORE / GIFT CERTIFICATE stacked
+    vertically, same width as CLICK TO START, left edges aligned. */
+ .dell-links{grid-column:1;grid-row:5;justify-self:center;width:min(33vw,620px);display:flex;flex-direction:column;align-items:stretch;gap:1.2vh;margin-top:2vh}
+ .dell-links a{width:100%;text-align:center;color:#fff;text-decoration:none;font-weight:800;font-size:min(1.3vw,25px);padding:1.7vh .6vw;border-radius:999px;letter-spacing:.02em;box-shadow:0 6px 16px rgba(0,0,0,.16)}
  .dell-shop{background:linear-gradient(180deg,#2e7d8c,#22616f)}
  .dell-gift{background:linear-gradient(180deg,#8a4a8f,#743d7c)}
- #start .foot{grid-row:6;margin-top:1.8vh}
+ #start .foot{grid-row:6;margin-top:1.4vh}
  .startbtn{margin-top:2.6vh}
 }
 
@@ -159,31 +161,30 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  #doona{background:repeating-linear-gradient(90deg,#f6c6d9 0 90px,#bfe0ea 90px 180px,#f9e7a8 180px 270px,#c9e8d2 270px 360px)}
  #doona video{width:auto;height:100dvh;max-width:100vw;box-shadow:0 0 60px rgba(0,0,0,.35)}
  #doona .tapnote{left:auto;right:3vw;transform:none;bottom:3.5vh;font-size:min(1.5vw,30px);padding:1.6vh 2.6vw}
- /* Dell pills top-right, matching live OptiSigns Dell design */
- .dell-links{position:fixed;top:3vh;right:3vw;width:min(31vw,600px);z-index:60;margin:0}
+ /* Dell pills live in the Start grid under CLICK TO START (stacked
+    vertically, Mike Dec 21, 2026) — no fixed top-right override. */
  #gear{background:linear-gradient(180deg,#f4eed9 0%,#ececcf 35%,#e2e6c6 68%,#d3dab6 100%);padding:2vh 4vw 3vh}
  #gear h2{font-size:min(2.4vw,44px)} #gear .tag{font-size:min(1.5vw,28px)}
  .ggrid{grid-template-columns:repeat(6,1fr);width:92%;margin:0 auto}
  .gtile{background:rgba(250,248,236,.94);border-radius:22px}
  .backbtn{font-size:min(1.6vw,30px);padding:1.4vh 5vw}
 }
-/* Cart button Dec 21, 2026 (Mike): small round cart on the right side
-   of the Start screen, opens Lightspeed (us.merchantos.com). Middle-
-   right, clear of the top-right SHOP/GIFT pills, CLICK TO START, and
-   the house button bottom-left. Inside #start only, so it hides on
-   Home/Gear/Doona views. */
-.cartbtn{position:fixed;right:2.2vw;top:50%;transform:translateY(-50%);z-index:60;
+/* Cart button Dec 21, 2026 (Mike): small round cart, opens Lightspeed
+   (us.merchantos.com). Bottom-right corner, mirroring the house button
+   bottom-left (Mike moved it from middle-right Dec 21, 2026). Inside
+   #start only, so it hides on Home/Gear/Doona views. */
+.cartbtn{position:fixed;right:2.5vw;bottom:3.5vh;z-index:60;
  width:76px;height:76px;border-radius:50%;background:#0b4f5c;color:#fff;
  display:flex;align-items:center;justify-content:center;text-decoration:none;
  border:3px solid rgba(255,255,255,.9);box-shadow:0 6px 18px rgba(0,0,0,.28)}
 .cartbtn svg{width:40px;height:40px}
 @media (orientation:landscape){
- .cartbtn{right:2vw;width:72px;height:72px}
+ .cartbtn{width:72px;height:72px}
  .cartbtn svg{width:38px;height:38px}
 }
 @media (hover:hover) and (pointer:fine){
  .cartbtn{transition:transform .15s,filter .15s}
- .cartbtn:hover{filter:brightness(1.18);transform:translateY(-50%) scale(1.06)}
+ .cartbtn:hover{filter:brightness(1.18);transform:scale(1.06)}
 }
 </style></head><body>
 
