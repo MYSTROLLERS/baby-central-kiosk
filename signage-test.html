@@ -27,7 +27,7 @@ body{font-family:Arial,Helvetica,sans-serif;color:#17323a;
    specificity and overrode .house/.deco position:absolute, dropping the
    house button into flow below the footer, off-screen (Mike's Dell photo
    Dec 17, 2026). House buttons are position:fixed to the viewport. */
-#start>*:not(.deco):not(.house){position:relative;z-index:1}
+#start>*:not(.deco):not(.house):not(.cartbtn){position:relative;z-index:1}
 /* START — matches Mike's photo of current OptiSigns gift page */
 #start{padding:3.5vh 4vw 0}
 #start h1{font-size:min(10.5vw,104px);font-weight:900;color:#111;text-align:center;line-height:1.12;margin-top:2.2vh;letter-spacing:.01em}
@@ -167,6 +167,24 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  .gtile{background:rgba(250,248,236,.94);border-radius:22px}
  .backbtn{font-size:min(1.6vw,30px);padding:1.4vh 5vw}
 }
+/* Cart button Dec 21, 2026 (Mike): small round cart on the right side
+   of the Start screen, opens Lightspeed (us.merchantos.com). Middle-
+   right, clear of the top-right SHOP/GIFT pills, CLICK TO START, and
+   the house button bottom-left. Inside #start only, so it hides on
+   Home/Gear/Doona views. */
+.cartbtn{position:fixed;right:2.2vw;top:50%;transform:translateY(-50%);z-index:60;
+ width:76px;height:76px;border-radius:50%;background:#0b4f5c;color:#fff;
+ display:flex;align-items:center;justify-content:center;text-decoration:none;
+ border:3px solid rgba(255,255,255,.9);box-shadow:0 6px 18px rgba(0,0,0,.28)}
+.cartbtn svg{width:40px;height:40px}
+@media (orientation:landscape){
+ .cartbtn{right:2vw;width:72px;height:72px}
+ .cartbtn svg{width:38px;height:38px}
+}
+@media (hover:hover) and (pointer:fine){
+ .cartbtn{transition:transform .15s,filter .15s}
+ .cartbtn:hover{filter:brightness(1.18);transform:translateY(-50%) scale(1.06)}
+}
 </style></head><body>
 
 <section id="start" class="view on">
@@ -182,6 +200,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  </nav>
  <div class="foot">Free registry consult<br><span class="teal">Baby gear delivered &amp; assembled FREE</span></div>
  <button class="house" onclick="show('home')" aria-label="Home">&#8962;</button>
+ <a class="cartbtn" target="_top" href="https://us.merchantos.com/" aria-label="Lightspeed" title="Lightspeed"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="21" r="1.6" fill="currentColor" stroke="none"/><path d="M2.5 3h2l2.6 12.5a2 2 0 0 0 2 1.5h8.7a2 2 0 0 0 2-1.6L21.5 7H6"/></svg></a>
 </section>
 
 <section id="home" class="view">
