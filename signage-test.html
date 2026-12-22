@@ -135,6 +135,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  .dell-links a{width:100%;text-align:center;color:#fff;text-decoration:none;font-weight:800;font-size:min(1.3vw,25px);padding:1.7vh .6vw;border-radius:999px;letter-spacing:.02em;box-shadow:0 6px 16px rgba(0,0,0,.16)}
  .dell-shop{background:linear-gradient(180deg,#2e7d8c,#22616f)}
  .dell-gift{background:linear-gradient(180deg,#8a4a8f,#743d7c)}
+ .dell-birth{background:linear-gradient(180deg,#e85d92,#cf3f7c)}
  #start .foot{grid-row:6;margin-top:1.4vh}
  .startbtn{margin-top:2.6vh}
 }
@@ -186,6 +187,32 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  .cartbtn{transition:transform .15s,filter .15s}
  .cartbtn:hover{filter:brightness(1.18);transform:scale(1.06)}
 }
+
+/* Birth announcement Dec 21, 2026 (Mike: move live + add to screen TV):
+   attract rotation Start -> Birth -> Doona -> Start. QR opens
+   gift.mystrollers.com/birth.html on the customer's phone; button
+   opens it on this screen. Tap anywhere else returns to Start. */
+#birth{padding:3vh 4vw;justify-content:center;background:linear-gradient(180deg,#fff3f8 0%,#ffe3ef 45%,#f9d97655 100%)}
+#birth h1{font-size:min(9.2vw,104px);font-weight:900;color:#26324a;text-align:center;line-height:1.08}
+#birth .bsub{font-size:min(4.4vw,42px);text-align:center;color:#44546e;margin-top:1.4vh;line-height:1.35}
+#birth .bqr{background:#fff;border-radius:28px;padding:2vh 3vw;margin-top:2.6vh;text-align:center;box-shadow:0 10px 28px rgba(38,50,74,.16)}
+#birth .bqr img{width:min(52vw,460px);height:auto;display:block}
+#birth .bqr div{font-size:min(3.4vw,32px);font-weight:800;color:#26324a;margin-top:1vh}
+#birth .burl{font-size:min(3.2vw,30px);font-weight:700;color:#cf3f7c;margin-top:1.6vh;text-align:center}
+#birth .bbtn{margin-top:2.4vh;width:min(72vw,720px);background:linear-gradient(180deg,#e85d92,#cf3f7c);
+ color:#fff;text-decoration:none;font-weight:900;font-size:min(5vw,50px);padding:2.4vh 2vw;
+ border-radius:26px;box-shadow:0 8px 20px rgba(207,63,124,.35);text-align:center}
+#birth .btap{margin-top:2vh;font-size:min(3vw,28px);font-weight:700;color:#5b6b87}
+@media (orientation:landscape){
+ #birth h1{font-size:min(5vw,92px)}
+ #birth .bsub{font-size:min(1.8vw,34px)}
+ #birth .bqr{padding:1.6vh 1.6vw;margin-top:2vh}
+ #birth .bqr img{width:min(24vw,380px)}
+ #birth .bqr div{font-size:min(1.3vw,24px)}
+ #birth .burl{font-size:min(1.3vw,24px);margin-top:1.2vh}
+ #birth .bbtn{width:min(36vw,640px);font-size:min(2vw,38px);padding:2vh 2vw;margin-top:2vh}
+ #birth .btap{font-size:min(1.2vw,22px);margin-top:1.4vh}
+}
 </style></head><body>
 
 <section id="start" class="view on">
@@ -198,6 +225,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  <nav class="dell-links" aria-label="Shop in store and gift certificate">
   <a class="dell-shop" target="_top" href="https://order.mystrollers.com">SHOP IN STORE</a>
   <a class="dell-gift" target="_top" href="https://gift.mystrollers.com">GIFT CERTIFICATE</a>
+  <a class="dell-birth" target="_top" href="https://gift.mystrollers.com/birth.html">🎉 WE HAD OUR BABY!</a>
  </nav>
  <div class="foot">Free registry consult<br><span class="teal">Baby gear delivered &amp; assembled FREE</span></div>
  <button class="house" onclick="show('home')" aria-label="Home">&#8962;</button>
@@ -279,6 +307,15 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  <button class="backbtn" onclick="show('home')">&#8592; BACK</button>
 </section>
 
+<section id="birth" class="view" aria-label="Birth announcement">
+ <h1>WE HAD OUR BABY! 🎉</h1>
+ <div class="bsub">Tell Baby Central your happy news.<br>We would love to celebrate with you!</div>
+ <div class="bqr"><img src="data:image/png;base64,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" alt="QR code to gift.mystrollers.com/birth.html"><div>Scan with your phone</div></div>
+ <div class="burl">gift.mystrollers.com/birth.html</div>
+ <a class="bbtn" target="_top" href="https://gift.mystrollers.com/birth.html">TOUCH TO TELL US 💌</a>
+ <div class="btap">Touch anywhere else to start</div>
+</section>
+
 <section id="doona" class="view" aria-label="Doona X video">
  <video id="doonavid" src="doona-x-sage.mp4" muted playsinline preload="auto"></video>
  <div class="tapnote" id="tapnote">TOUCH TO START</div>
@@ -286,7 +323,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 
 <script>
 /* OWN SIGNAGE Dec 21, 2026. Attract rotation on BOTH screens (Mike
-   Dec 21: Doona changes on the Dell too): Start 20s -> Doona video ->
+   Dec 21: Doona changes on the Dell too): Start 20s -> Birth 15s -> Doona video ->
    Start, looping while nobody touches. Any touch/click stops rotation
    and returns to Start.
    Idle 180s on any internal page -> back to Start, rotation resumes.
@@ -308,7 +345,9 @@ function arm(){
   clearTimeout(idle);
   if(current==='doona'){ return; } /* video 'ended' drives next step */
   if(current==='start' && attract){
-    idle=setTimeout(function(){show('doona')},20000);
+    idle=setTimeout(function(){show('birth')},20000);
+  } else if(current==='birth' && attract){
+    idle=setTimeout(function(){show('doona')},15000);
   } else if(current==='start'){
     idle=setTimeout(function(){attract=true;arm();},180000);
   } else {
@@ -318,8 +357,12 @@ function arm(){
 document.getElementById('doonavid').addEventListener('ended',function(){
   if(current==='doona'){ show('start'); }
 });
-function touched(){
+function touched(e){
   if(current==='doona'){ attract=false; show('start'); return; }
+  if(current==='birth'){
+    if(e && e.target && e.target.closest && e.target.closest('a')){ attract=false; return; }
+    attract=false; show('start'); return;
+  }
   if(current==='start'){ attract=false; }
   arm();
 }
@@ -337,7 +380,7 @@ function label(){
 window.addEventListener('resize',function(){label();arm();}); label();
 /* Hash routes for testing/screenshots: #home #gear #doona #start.
    A hash disables attract rotation so the chosen page stays put. */
-if(['#home','#gear','#doona','#start'].indexOf(location.hash)>=0){
+if(['#home','#gear','#doona','#start','#birth'].indexOf(location.hash)>=0){
   attract=false; show(location.hash.slice(1));
 } else { arm(); }
 </script>
