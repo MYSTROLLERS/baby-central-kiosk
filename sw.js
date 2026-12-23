@@ -5,7 +5,7 @@
    (short timeout) so a published fix reaches the screen on next open,
    and fall back to the cached page offline. External sites
    (registry/order/gift/mystrollers.com) are never cached. */
-var VERSION = 'bc-signage-v5';
+var VERSION = 'bc-signage-v7';
 var CORE = [
   'signage-test.html',
   'manifest.webmanifest',
