@@ -1,4 +1,4 @@
-<!-- OWN SIGNAGE APP (PWA) Dec 21, 2026. Test page signage-test.html. Video file doona-x-sage.mp4 sits next to this page. -->
+<!-- OWN SIGNAGE APP (PWA) Dec 21, 2026. Test page signage-test.html. Doona removed from rotation Dec 23, 2026. -->
 <!DOCTYPE html>
 <!-- v5-how-everywhere 2026-12-17: ALL registry links -> How It Works (#how); safe edge margins; external links target=_top (mystrollers.com blocks framing) -->
 <html lang="en"><head><meta charset="utf-8">
@@ -140,7 +140,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  .startbtn{margin-top:2.6vh}
 }
 
-/* OWN SIGNAGE additions Dec 21, 2026: gear page + Doona attract */
+/* OWN SIGNAGE additions Dec 21, 2026: gear page */
 #gear{padding:2.2vh 4.5vw 3vh}
 #gear h2{font-family:Georgia,'Times New Roman',serif;font-size:min(5.6vw,54px);letter-spacing:.05em;color:#1c2b33;margin-top:1vh}
 #gear .tag{font-family:Georgia,serif;font-style:italic;font-size:min(3.4vw,32px);color:#33454e;margin-bottom:1.6vh}
@@ -150,18 +150,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 .gtile img{max-width:100%;max-height:100%;object-fit:contain}
 .backbtn{margin-top:1.8vh;background:linear-gradient(180deg,#e08a3c,#cf7429);color:#fff;border:none;
  font-weight:800;font-size:min(4.2vw,40px);padding:1.6vh 8vw;border-radius:999px;cursor:pointer}
-#doona{padding:0;background:#000}
-#doona video{width:100vw;height:100dvh;object-fit:contain;background:#000}
-#doona .tapnote{position:fixed;left:50%;transform:translateX(-50%);bottom:1.2vh;z-index:5;
- background:rgba(11,79,92,.88);color:#fff;font-weight:800;font-size:min(3vw,30px);
- padding:1vh 5vw;border-radius:999px;pointer-events:none;white-space:nowrap}
 @media (orientation:landscape){
- /* Dell Doona rotation Dec 21, 2026 (Mike): portrait video centered
-    full-height in Baby Central striped frame; pill sits on the stripes
-    at bottom-right, never over the video's baked-in header/footer text. */
- #doona{background:repeating-linear-gradient(90deg,#f6c6d9 0 90px,#bfe0ea 90px 180px,#f9e7a8 180px 270px,#c9e8d2 270px 360px)}
- #doona video{width:auto;height:100dvh;max-width:100vw;box-shadow:0 0 60px rgba(0,0,0,.35)}
- #doona .tapnote{left:auto;right:3vw;transform:none;bottom:3.5vh;font-size:min(1.5vw,30px);padding:1.6vh 2.6vw}
  /* Dell pills live in the Start grid under CLICK TO START (stacked
     vertically, Mike Dec 21, 2026) — no fixed top-right override. */
  #gear{background:linear-gradient(180deg,#f4eed9 0%,#ececcf 35%,#e2e6c6 68%,#d3dab6 100%);padding:2vh 4vw 3vh}
@@ -173,7 +162,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 /* Cart button Dec 21, 2026 (Mike): small round cart, opens Lightspeed
    (us.merchantos.com). Bottom-right corner, mirroring the house button
    bottom-left (Mike moved it from middle-right Dec 21, 2026). Inside
-   #start only, so it hides on Home/Gear/Doona views. */
+   #start only, so it hides on Home/Gear views. */
 .cartbtn{position:fixed;right:2.5vw;bottom:3.5vh;z-index:60;
  width:76px;height:76px;border-radius:50%;background:#0b4f5c;color:#fff;
  display:flex;align-items:center;justify-content:center;text-decoration:none;
@@ -189,7 +178,7 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
 }
 
 /* Birth announcement Dec 21, 2026 (Mike: move live + add to screen TV):
-   attract rotation Start -> Birth -> Doona -> Start. QR opens
+   attract rotation Start -> Birth -> Start. QR opens
    gift.mystrollers.com/birth.html on the customer's phone; button
    opens it on this screen. Tap anywhere else returns to Start. */
 #birth{padding:3vh 4vw;justify-content:center;background:linear-gradient(180deg,#fff3f8 0%,#ffe3ef 45%,#f9d97655 100%)}
@@ -316,15 +305,10 @@ a:focus-visible,button:focus-visible{outline:5px solid #743d7c;outline-offset:3p
  <div class="btap">Touch anywhere else to start</div>
 </section>
 
-<section id="doona" class="view" aria-label="Doona X video">
- <video id="doonavid" src="doona-x-sage.mp4" muted playsinline preload="auto"></video>
- <div class="tapnote" id="tapnote">TOUCH TO START</div>
-</section>
-
 <script>
 /* OWN SIGNAGE Dec 21, 2026. Attract rotation on BOTH screens (Mike
-   Dec 21: Doona changes on the Dell too): Start 20s -> Birth 15s -> Doona video ->
-   Start, looping while nobody touches. Any touch/click stops rotation
+   Dec 23: Doona removed from rotation (Mike)): Start 20s -> Birth 15s -> Start,
+   looping while nobody touches. Any touch/click stops rotation
    and returns to Start.
    Idle 180s on any internal page -> back to Start, rotation resumes.
    External pages (registry/order/gift/mystrollers.com) open in this same
@@ -336,29 +320,21 @@ function show(id){
   current=id;
   document.querySelectorAll('.view').forEach(function(v){v.classList.remove('on')});
   document.getElementById(id).classList.add('on');
-  var vid=document.getElementById('doonavid');
-  if(id==='doona'){ try{vid.currentTime=0;}catch(e){} var p=vid.play(); if(p&&p.catch)p.catch(function(){}); }
-  else { try{vid.pause();}catch(e){} }
   arm();
 }
 function arm(){
   clearTimeout(idle);
-  if(current==='doona'){ return; } /* video 'ended' drives next step */
   if(current==='start' && attract){
     idle=setTimeout(function(){show('birth')},20000);
   } else if(current==='birth' && attract){
-    idle=setTimeout(function(){show('doona')},15000);
+    idle=setTimeout(function(){show('start')},15000);
   } else if(current==='start'){
     idle=setTimeout(function(){attract=true;arm();},180000);
   } else {
     idle=setTimeout(function(){attract=true;show('start')},180000);
   }
 }
-document.getElementById('doonavid').addEventListener('ended',function(){
-  if(current==='doona'){ show('start'); }
-});
 function touched(e){
-  if(current==='doona'){ attract=false; show('start'); return; }
   if(current==='birth'){
     if(e && e.target && e.target.closest && e.target.closest('a')){ attract=false; return; }
     attract=false; show('start'); return;
@@ -370,17 +346,16 @@ function touched(e){
   document.addEventListener(e,touched,{passive:true})});
 var lastMove=0;
 document.addEventListener('mousemove',function(){
-  var n=Date.now(); if(n-lastMove>5000){lastMove=n; if(current!=='doona')arm();}
+  var n=Date.now(); if(n-lastMove>5000){lastMove=n; arm();}
 },{passive:true});
 function label(){
   var t = window.matchMedia('(orientation: landscape)').matches ? 'CLICK TO START' : 'TOUCH TO START';
   document.getElementById('startbtn').textContent = t;
-  document.getElementById('tapnote').textContent = t;
 }
 window.addEventListener('resize',function(){label();arm();}); label();
-/* Hash routes for testing/screenshots: #home #gear #doona #start.
+/* Hash routes for testing/screenshots: #home #gear #start.
    A hash disables attract rotation so the chosen page stays put. */
-if(['#home','#gear','#doona','#start','#birth'].indexOf(location.hash)>=0){
+if(['#home','#gear','#start','#birth'].indexOf(location.hash)>=0){
   attract=false; show(location.hash.slice(1));
 } else { arm(); }
 </script>

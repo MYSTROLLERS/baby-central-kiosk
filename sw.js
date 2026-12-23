@@ -5,15 +5,14 @@
    (short timeout) so a published fix reaches the screen on next open,
    and fall back to the cached page offline. External sites
    (registry/order/gift/mystrollers.com) are never cached. */
-var VERSION = 'bc-signage-v8';
+var VERSION = 'bc-signage-v9';
 var CORE = [
   'signage-test.html',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png',
   'icon-maskable-512.png',
-  'apple-touch-icon.png',
-  'doona-x-sage.mp4'
+  'apple-touch-icon.png'
 ];
 
 self.addEventListener('install', function (e) {
