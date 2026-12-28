@@ -387,16 +387,23 @@ document.addEventListener('visibilitychange', function(){
 </script>
 
 <script>
-/* IDLE RETURN FIX Dec 28, 2026 (Mike: both kiosks not jumping back).
-   Root cause: external links opened in SAME tab, unloading this page
-   and its 180s idle timer, so nothing could pull the screen back.
-   Fix: external pages open in an in-page viewer (iframe) with a HOME
-   bar; this page and its timer stay alive underneath. 180s with no
-   viewer activity (open / navigation load / HOME bar touch / activity
-   heartbeat from our own pages) closes the viewer and returns to the
-   original screen: Start (signage) / Shop by Brand (brands). */
+/* IDLE RETURN FIX v2 Dec 28, 2026 — new-tab fallback.
+   www.mystrollers.com (Lightspeed) and vendor sites block iframe
+   embedding ("refused to connect"), so external pages now open in a
+   script-opened tab/window while THIS kiosk page stays alive.
+   After 180s the child tab is closed, focus returns here, and the
+   original screen shows (Start / Shop by Brand). Closing the child
+   manually, or switching back to this tab, also resets home and
+   closes any stale child. Our own subdomains (registry/gift/order)
+   still open in the in-page viewer with a HOME bar, since those
+   pages are ours. Limit: activity inside a cross-origin child tab
+   cannot be seen, so the 180s clock runs from opening it. */
 (function(){
   var HOME_ID = document.getElementById('start') ? 'start' : 'home';
+  var IDLE_MS = 180000;
+  var child=null, timer=null, poll=null, childOpenedAt=0, viewerOpen=false;
+
+  /* --- in-page viewer for our own subdomains --- */
   var wrap=document.createElement('div');
   wrap.id='bc-ext-viewer';
   wrap.style.cssText='position:fixed;inset:0;z-index:99999;background:#fff;display:none;flex-direction:column';
@@ -405,47 +412,115 @@ document.addEventListener('visibilitychange', function(){
     +'<span>Returns home automatically when idle</span></div>'
     +'<iframe id="bc-ext-frame" style="flex:1;width:100%;border:0;background:#fff" allow="payment; clipboard-write"></iframe>';
   document.body.appendChild(wrap);
-  var frame=wrap.querySelector('#bc-ext-frame'), timer=null, open=false;
-  function armExt(){
-    clearTimeout(timer);
-    if(open) timer=setTimeout(closeExt,180000);
-  }
-  function closeExt(){
-    open=false; clearTimeout(timer);
-    wrap.style.display='none';
-    frame.removeAttribute('src');
+  var frame=wrap.querySelector('#bc-ext-frame');
+
+  /* --- overlay shown on this page while a child tab is open --- */
+  var note=document.createElement('div');
+  note.id='bc-child-note';
+  note.style.cssText='position:fixed;inset:0;z-index:99998;background:#111;color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;font:700 26px system-ui,sans-serif';
+  note.innerHTML='<div>Page opened</div>'
+    +'<div style="font-weight:400;font-size:20px">This screen returns home automatically in 3 minutes.</div>'
+    +'<button id="bc-child-home" style="font:700 24px system-ui,sans-serif;padding:14px 34px;border:0;border-radius:999px;background:#F18500;color:#fff">\u2302 HOME NOW</button>';
+  document.body.appendChild(note);
+
+  function goHome(){
     if(typeof attract!=='undefined') attract=true;
     if(typeof show==='function') show(HOME_ID);
   }
-  function openExt(url){
-    open=true;
+  function clearTimers(){ clearTimeout(timer); clearInterval(poll); timer=null; poll=null; }
+  function closeViewer(){
+    viewerOpen=false; clearTimers();
+    wrap.style.display='none';
+    frame.removeAttribute('src');
+    goHome();
+  }
+  function closeChild(){
+    clearTimers();
+    note.style.display='none';
+    if(child && !child.closed){ try{ child.close(); }catch(e){} }
+    child=null;
+    try{ window.focus(); }catch(e){}
+    goHome();
+  }
+  function armViewer(){
+    clearTimeout(timer);
+    if(viewerOpen) timer=setTimeout(closeViewer,IDLE_MS);
+  }
+  function openViewer(url){
+    closeChildSilent();
+    viewerOpen=true;
     wrap.style.display='flex';
     frame.src=url;
-    armExt();
+    armViewer();
   }
-  wrap.querySelector('#bc-ext-home').addEventListener('click',closeExt);
-  frame.addEventListener('load',armExt);
+  function closeChildSilent(){
+    clearInterval(poll); poll=null;
+    if(child && !child.closed){ try{ child.close(); }catch(e){} }
+    child=null; note.style.display='none';
+  }
+  function openChild(url){
+    /* Reuse one named tab so tabs never pile up. */
+    child = window.open(url,'bc-kiosk-ext');
+    if(!child){
+      /* Popup blocked: show a big tap target (a real user tap on a
+         target=_blank link is never popup-blocked) plus HOME. */
+      note.querySelector('div').textContent='Tap to open';
+      note.style.display='flex';
+      var old=note.querySelector('#bc-child-open'); if(old) old.remove();
+      var a=document.createElement('a');
+      a.id='bc-child-open'; a.href=url; a.target='_blank'; a.rel='noopener';
+      a.textContent='OPEN PAGE';
+      a.style.cssText='font:700 24px system-ui,sans-serif;padding:14px 34px;border-radius:999px;background:#fff;color:#111;text-decoration:none';
+      note.appendChild(a);
+      childOpenedAt=Date.now();
+      clearTimers();
+      timer=setTimeout(closeChild,IDLE_MS);
+      return;
+    }
+    try{ child.focus(); }catch(e){}
+    childOpenedAt=Date.now();
+    note.querySelector('div').textContent='Page opened';
+    var stale=note.querySelector('#bc-child-open'); if(stale) stale.remove();
+    note.style.display='flex';
+    clearTimers();
+    timer=setTimeout(closeChild,IDLE_MS);
+    poll=setInterval(function(){
+      if(!child || child.closed){ closeChild(); }
+    },1000);
+  }
+  wrap.querySelector('#bc-ext-home').addEventListener('click',closeViewer);
+  note.querySelector('#bc-child-home').addEventListener('click',closeChild);
+  frame.addEventListener('load',armViewer);
   ['touchstart','mousedown','keydown'].forEach(function(e){
-    wrap.addEventListener(e,armExt,{passive:true});
+    wrap.addEventListener(e,armViewer,{passive:true});
   });
   window.addEventListener('message',function(e){
-    if(e.data && e.data.type==='bc-kiosk-activity') armExt();
+    if(e.data && e.data.type==='bc-kiosk-activity') armViewer();
   });
   document.addEventListener('click',function(e){
     var a=e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if(!a) return;
-    var url=a.href;
-    if(!/^https?:\/\//i.test(url)) return;
-    if(url.indexOf(location.origin)===0) return;
+    var url;
+    try{ url=new URL(a.href); }catch(err){ return; }
+    if(url.protocol!=='http:' && url.protocol!=='https:') return;
+    if(url.origin===location.origin) return;
     e.preventDefault(); e.stopPropagation();
-    openExt(url);
+    if(/^(registry|gift|order)\.mystrollers\.com$/i.test(url.hostname)){
+      openViewer(url.href);
+    } else {
+      openChild(url.href);
+    }
   },true);
-  /* Internal pages: re-arm on return to this tab/app. */
+  /* Switching back to this tab means the customer/staff came home:
+     close any stale child/viewer and reset, after a short grace so
+     the open itself does not trigger it. */
   document.addEventListener('visibilitychange',function(){
-    if(document.visibilityState==='visible' && !open && typeof arm==='function') arm();
+    if(document.visibilityState!=='visible') return;
+    if(child && Date.now()-childOpenedAt>3000){ closeChild(); return; }
+    if(!viewerOpen && !child && typeof arm==='function') arm();
   });
   window.addEventListener('pageshow',function(){
-    if(!open && typeof arm==='function') arm();
+    if(!viewerOpen && !child && typeof arm==='function') arm();
   });
 })();
 </script>
