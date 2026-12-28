@@ -325,4 +325,68 @@ document.addEventListener('visibilitychange', function(){
   document.addEventListener(e, keepAwake, {passive:true});
 });
 </script>
+
+<script>
+/* IDLE RETURN FIX Dec 28, 2026 (Mike: both kiosks not jumping back).
+   Root cause: external links opened in SAME tab, unloading this page
+   and its 180s idle timer, so nothing could pull the screen back.
+   Fix: external pages open in an in-page viewer (iframe) with a HOME
+   bar; this page and its timer stay alive underneath. 180s with no
+   viewer activity (open / navigation load / HOME bar touch / activity
+   heartbeat from our own pages) closes the viewer and returns to the
+   original screen: Start (signage) / Shop by Brand (brands). */
+(function(){
+  var HOME_ID = document.getElementById('start') ? 'start' : 'home';
+  var wrap=document.createElement('div');
+  wrap.id='bc-ext-viewer';
+  wrap.style.cssText='position:fixed;inset:0;z-index:99999;background:#fff;display:none;flex-direction:column';
+  wrap.innerHTML='<div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#111;color:#fff;font:700 20px system-ui,sans-serif">'
+    +'<button id="bc-ext-home" style="font:700 20px system-ui,sans-serif;padding:10px 22px;border:0;border-radius:999px;background:#F18500;color:#fff">\u2302 HOME</button>'
+    +'<span>Returns home automatically when idle</span></div>'
+    +'<iframe id="bc-ext-frame" style="flex:1;width:100%;border:0;background:#fff" allow="payment; clipboard-write"></iframe>';
+  document.body.appendChild(wrap);
+  var frame=wrap.querySelector('#bc-ext-frame'), timer=null, open=false;
+  function armExt(){
+    clearTimeout(timer);
+    if(open) timer=setTimeout(closeExt,180000);
+  }
+  function closeExt(){
+    open=false; clearTimeout(timer);
+    wrap.style.display='none';
+    frame.removeAttribute('src');
+    if(typeof attract!=='undefined') attract=true;
+    if(typeof show==='function') show(HOME_ID);
+  }
+  function openExt(url){
+    open=true;
+    wrap.style.display='flex';
+    frame.src=url;
+    armExt();
+  }
+  wrap.querySelector('#bc-ext-home').addEventListener('click',closeExt);
+  frame.addEventListener('load',armExt);
+  ['touchstart','mousedown','keydown'].forEach(function(e){
+    wrap.addEventListener(e,armExt,{passive:true});
+  });
+  window.addEventListener('message',function(e){
+    if(e.data && e.data.type==='bc-kiosk-activity') armExt();
+  });
+  document.addEventListener('click',function(e){
+    var a=e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if(!a) return;
+    var url=a.href;
+    if(!/^https?:\/\//i.test(url)) return;
+    if(url.indexOf(location.origin)===0) return;
+    e.preventDefault(); e.stopPropagation();
+    openExt(url);
+  },true);
+  /* Internal pages: re-arm on return to this tab/app. */
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible' && !open && typeof arm==='function') arm();
+  });
+  window.addEventListener('pageshow',function(){
+    if(!open && typeof arm==='function') arm();
+  });
+})();
+</script>
 </body></html>
