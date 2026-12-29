@@ -61,7 +61,7 @@ const LS_TAX_CATEGORY_ID = env("LIGHTSPEED_TAX_CATEGORY_ID");
 const LS_REDIRECT_URI = env("LIGHTSPEED_REDIRECT_URI") ||
   "https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/kiosk-quote?action=oauth-callback";
 const RESEND_API_KEY = env("RESEND_API_KEY");
-const QUOTE_FROM = env("QUOTE_EMAIL_FROM") || "Baby Central <quotes@mystrollers.com>";
+const QUOTE_FROM = "Baby Central <support@mystrollers.com>";
 // Mike Dec 18, 2026: every quote made also emails staff automatically.
 const STAFF_QUOTE_EMAIL = env("STAFF_QUOTE_EMAIL") || "orders1@mystrollers.com";
 const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256"); // hex sha256 of staff PIN, never the PIN itself
