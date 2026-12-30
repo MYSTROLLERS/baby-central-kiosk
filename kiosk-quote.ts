@@ -24,7 +24,7 @@
 // (baby-central-registry-site/schema.sql). This backend calls those RPCs
 // with the service-role key, so the kiosk page needs no Supabase key at all.
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.121.0";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const SUPABASE_URL = env("SUPABASE_URL");
