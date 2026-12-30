@@ -327,45 +327,69 @@ document.addEventListener('visibilitychange', function(){
 </script>
 
 <script>
-/* HOME-RETURN FIX Dec 30, 2026 (Mike: kiosk not going back home).
-   Cause: brands.html external links were target=_top in the SAME tab,
-   unloading this page and killing its 180s idle timer. The Dec 28
-   new-tab fallback went into signage-test.html only, never brands.html.
-   Fix: external links open in ONE reusable child tab; this page stays
-   alive underneath; after 180s the child is closed and HOME shows.
-   Deadline is timestamp-based and re-checked on visibility/focus/
-   pageshow, so background timer throttling cannot strand it. */
+/* HOME-RETURN FIX v2 Dec 30, 2026 (Mike: JUNA not working).
+   v1 only tried child.close() from the hidden opener tab — on Android
+   Chrome/PWA that close can silently fail, leaving the brand site on
+   screen forever. v2 ALSO navigates the visible child tab itself back
+   to this home page (setting a cross-origin window's location is
+   allowed), so the screen the customer sees returns home even when
+   close() is refused. Timer runs in a Web Worker so background-tab
+   throttling/freezing of the opener cannot strand it. Visible badge
+   "home-fix v2" proves the JUNA loaded the new page (old page still
+   in memory/cache was the other likely cause). */
 (function(){
-  var IDLE_MS=180000, child=null, childOpenedAt=0, deadline=0, tick=null;
+  var IDLE_MS=180000, child=null, childOpenedAt=0, deadline=0, tick=null, worker=null;
+  var HOME_URL=location.origin+location.pathname;
+  var badge=document.createElement('div');
+  badge.textContent='home-fix v2';
+  badge.style.cssText='position:fixed;right:8px;bottom:6px;z-index:99997;font:600 13px system-ui,sans-serif;color:rgba(23,50,58,.55);pointer-events:none';
+  document.body.appendChild(badge);
   var note=document.createElement('div');
   note.style.cssText='position:fixed;inset:0;z-index:99998;background:#111;color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;font:700 26px system-ui,sans-serif';
   note.innerHTML='<div>Page opened</div><div style="font-weight:400;font-size:20px">This screen returns home automatically in 3 minutes.</div>'
     +'<button id="bc-child-home" style="font:700 24px system-ui,sans-serif;padding:14px 34px;border:0;border-radius:999px;background:#F18500;color:#fff">\u2302 HOME NOW</button>';
   document.body.appendChild(note);
   function goHome(){ if(typeof show==='function') show('home'); }
-  function closeChild(){
-    clearInterval(tick); tick=null; deadline=0; note.style.display='none';
-    if(child && !child.closed){ try{child.close();}catch(e){} }
-    child=null; try{window.focus();}catch(e){} goHome();
+  function stopTimers(){ clearInterval(tick); tick=null;
+    if(worker){ try{worker.terminate();}catch(e){} worker=null; } }
+  function returnHome(){
+    stopTimers(); deadline=0; note.style.display='none';
+    var c=child; child=null;
+    if(c && !c.closed){
+      /* 1) Navigate the VISIBLE tab home — works even if close fails. */
+      try{ c.location.href=HOME_URL; }catch(e){}
+      /* 2) Then try to close it so only this home tab remains. */
+      setTimeout(function(){ try{ if(!c.closed) c.close(); }catch(e){} },1200);
+    }
+    try{window.focus();}catch(e){} goHome();
   }
   function check(){
-    if(child && child.closed){ closeChild(); return; }
-    if(deadline && Date.now()>=deadline) closeChild();
+    if(child && child.closed){ returnHome(); return; }
+    if(deadline && Date.now()>=deadline) returnHome();
+  }
+  function startTimers(){
+    stopTimers(); tick=setInterval(check,1000);
+    try{
+      var src='setInterval(function(){postMessage(1)},1000)';
+      worker=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+      worker.onmessage=check;
+    }catch(e){ worker=null; }
   }
   function openChild(url){
-    child=window.open(url,'bc-kiosk-ext');
+    var childName='bc-kiosk-ext-'+Date.now();
+    child=window.open(url,childName);
     childOpenedAt=Date.now(); deadline=childOpenedAt+IDLE_MS;
-    note.style.display='flex';
-    clearInterval(tick); tick=setInterval(check,1000);
+    note.style.display='flex'; startTimers();
     if(child){ try{child.focus();}catch(e){} }
-    else { /* popup blocked: turn note into a real tap target */
-      var a=document.createElement('a'); a.href=url; a.target='_blank'; a.rel='noopener';
+    else {
+      var a=document.createElement('a'); a.href=url; a.target=childName; a.rel='noopener';
       a.textContent='OPEN PAGE';
       a.style.cssText='font:700 24px system-ui,sans-serif;padding:14px 34px;border-radius:999px;background:#fff;color:#111;text-decoration:none';
+      a.addEventListener('click',function(){ setTimeout(function(){ note.style.display='none'; },300); });
       note.appendChild(a);
     }
   }
-  note.querySelector('#bc-child-home').addEventListener('click',closeChild);
+  note.querySelector('#bc-child-home').addEventListener('click',returnHome);
   document.addEventListener('click',function(e){
     var a=e.target&&e.target.closest?e.target.closest('a[href]'):null; if(!a) return;
     var url; try{url=new URL(a.href);}catch(err){return;}
