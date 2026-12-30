@@ -61,7 +61,7 @@ const LS_TAX_CATEGORY_ID = env("LIGHTSPEED_TAX_CATEGORY_ID");
 const LS_REDIRECT_URI = env("LIGHTSPEED_REDIRECT_URI") ||
   "https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/kiosk-quote?action=oauth-callback";
 const RESEND_API_KEY = env("RESEND_API_KEY");
-const QUOTE_FROM = "Baby Central <support@mystrollers.com>";
+const QUOTE_FROM = env("QUOTE_EMAIL_FROM") || "Baby Central <quotes@mystrollers.com>";
 // Mike Dec 18, 2026: every quote made also emails staff automatically.
 const STAFF_QUOTE_EMAIL = env("STAFF_QUOTE_EMAIL") || "orders1@mystrollers.com";
 const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256"); // hex sha256 of staff PIN, never the PIN itself
@@ -71,7 +71,7 @@ const STAFF_PIN_SHA256 = env("STAFF_PIN_SHA256"); // hex sha256 of staff PIN, ne
 // more, it cannot remove the built-ins.
 const ALLOWED_ORIGINS = [...new Set([
   "https://mystrollers.github.io", "https://app.mystrollers.com",
-  "https://order.mystrollers.com",
+  "https://order.mystrollers.com", "https://gift.mystrollers.com",
   ...env("ALLOWED_ORIGINS").split(",").map((s) => s.trim()).filter(Boolean),
 ])];
 // Store-only IP allowlist (Mike Dec 17, 2026: "restrict to store internet
@@ -1707,6 +1707,50 @@ async function staffConfirm(req: Request, b: any, ip: string) {
   return json(req, { ok: true, employeeName: staff.employeeName });
 }
 
+
+// Staff PO labels (Mike Dec 30 2026): type PO #, special-order
+// customers attached to its OrderLines come back automatically
+// (SpecialOrder.orderLineID -> customerID + unitQuantity).
+// Read-only: never receives/checks in the PO.
+async function staffPoLabels(req: Request, b: any, ip: string) {
+  if (await rateLimited(`staff-pin:${ip}`, 10)) return fail(req, "Too many PIN tries. Please wait.", 429);
+  const staff = await verifyStaff(b);
+  if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
+  if (!staff) return fail(req, "Wrong PIN.", 403);
+  const po = clean(b.poNumber, 20).replace(/\D/g, "");
+  if (!po) return fail(req, "Type the PO number.", 400);
+  let order: any;
+  try { order = (await ls(`Order/${po}.json?load_relations=["OrderLines","Vendor"]`, {}, "po-labels-order"))?.Order; }
+  catch (e) { return fail(req, "PO not found, or Lightspeed needs reconnecting for purchase orders. Tell Muse.", 404); }
+  if (!order) return fail(req, "PO not found.", 404);
+  const lines = asArray(order.OrderLines?.OrderLine);
+  const lineIds = lines.map((l:any)=>String(l.orderLineID)).filter(Boolean);
+  let specials: any[] = []; let specialError = "";
+  // Query per orderLineID (exact filter), parallel.
+  const results = await Promise.all(lineIds.map(async (id:string)=>{
+    try { const d = await ls(`SpecialOrder.json?orderLineID=${id}&load_relations=["Customer"]&limit=100`, {}, "po-labels-special");
+      return asArray(d?.SpecialOrder); } catch { specialError = "special-orders scope missing — reconnect Lightspeed once"; return []; }
+  }));
+  specials = results.flat();
+  const items = await Promise.all(lines.map(async (l:any)=>{
+    let item:any={};
+    try { item = (await ls(`Item/${l.itemID}.json`, {}, "po-labels-item"))?.Item ?? {}; } catch {}
+    const custs = specials.filter((x:any)=>String(x.orderLineID)===String(l.orderLineID)).map((x:any)=>{
+      const c=x.Customer??{};
+      return { specialOrderID:String(x.specialOrderID??""), customerID:String(x.customerID??c.customerID??""),
+        name:[c.firstName,c.lastName].filter(Boolean).join(" ") || c.company || "Customer",
+        qty:Number(x.unitQuantity||1), contacted: x.contacted==="true"||x.contacted===true };
+    });
+    return { orderLineID:String(l.orderLineID), itemID:String(l.itemID),
+      description:item.description||l.description||"Item", customSku:item.customSku||"", manufacturerSku:item.manufacturerSku||"",
+      quantity:Number(l.quantity||0), numReceived:Number(l.numReceived||0), customers:custs };
+  }));
+  await audit("staff-po-labels", `staff:${ip}`, { poNumber:po, employeeName:staff.employeeName,
+    specialCustomers: items.reduce((a,i)=>a+i.customers.length,0) });
+  return json(req, { ok:true, poNumber:po, vendor:order.Vendor?.name||"", complete:order.complete==="true"||order.complete===true,
+    arrivalDate:order.arrivalDate||"", items, specialError });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   const url = new URL(req.url);
@@ -1728,7 +1772,7 @@ Deno.serve(async (req) => {
           return new Response(`Connection failed at stage: state-save (db ${stateErr.code ?? "error"}, key source ${SERVICE_KEY_SOURCE}). Please tell Muse.`, { status: 500 });
         }
         const auth = `${LS_AUTH}/authorize?response_type=code&client_id=${LS_CLIENT_ID}` +
-          `&scope=employee:register employee:customers employee:inventory employee:admin_purchases employee:admin_employees` +
+          `&scope=employee:register employee:customers employee:inventory employee:admin_purchases employee:admin_employees employee:special_orders employee:purchase_orders` +
           `&redirect_uri=${encodeURIComponent(LS_REDIRECT_URI)}&state=${state}`;
         return Response.redirect(auth, 302);
       }
@@ -1809,7 +1853,7 @@ Deno.serve(async (req) => {
     // Mike Dec 18, 2026; see staffDeviceUnlock). Unknown action also
     // blocked (no information leak about which actions exist).
     if (b.action !== "health" && b.action !== "gate-check" &&
-        b.action !== "staff-device-unlock" &&
+        b.action !== "staff-device-unlock" && b.action !== "staff-po-labels" &&
         !ipAllowed(req) && !(await deviceTokenAllowed(b.deviceToken))) {
       console.error("kiosk-quote ip-blocked action=" + clean(b.action, 40),
         "ip=" + ip, "ips=" + clientIps(req).join(","));
@@ -1820,7 +1864,7 @@ Deno.serve(async (req) => {
         dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
         ipRestrictionConfigured: KIOSK_ALLOWED_IPS.size > 0,
         ipFix: "2026-12-18g", staffQuoteEmail: STAFF_QUOTE_EMAIL, ipAllowed: ipAllowed(req),
-        staffDeviceUnlock: true,
+        staffDeviceUnlock: true, poLabelsConfigured: true,
         registerSource: LS_REGISTER_ID ? "env" : cachedRegisterId ? "discovered" : "auto-discover" });
       case "gate-check": {
         // Diagnostic only since Mike Dec 18, 2026 (PIN every Shop
@@ -1865,6 +1909,7 @@ Deno.serve(async (req) => {
       case "staff-pin-setup": return await staffPinSetup(req, b, ip);
       case "staff-pin-active": return await staffPinActive(req, b, ip);
       case "staff-device-unlock": return await staffDeviceUnlock(req, b, ip);
+      case "staff-po-labels": return await staffPoLabels(req, b, ip);
       default: return fail(req, GENERIC, 400);
     }
   } catch (e) {
