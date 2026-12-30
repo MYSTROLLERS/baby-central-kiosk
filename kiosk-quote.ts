@@ -1726,19 +1726,64 @@ async function staffPoLabels(req: Request, b: any, ip: string) {
   const lines = asArray(order.OrderLines?.OrderLine);
   const lineIds = lines.map((l:any)=>String(l.orderLineID)).filter(Boolean);
   let specials: any[] = []; let specialError = "";
-  // Query per orderLineID (exact filter), parallel.
+  // SpecialOrder has NO Customer relation (docs: SaleLine/OrderLine
+  // only) — load_relations=["Customer"] made every lookup fail, so
+  // PO #10424 showed no customers (Mike Dec 30). Query plain, then
+  // fetch Customer/{id} for names below.
+  const noteErr = (e:any) => {
+    const st = e?.status ?? 0, msg = clean(e?.lsMessage ?? "", 160);
+    specialError = (st === 401 || st === 403)
+      ? "Special orders blocked by Lightspeed permission — reconnect Lightspeed once, then pull again."
+      : `Special orders lookup failed (${st || "network"}${msg ? ": " + msg : ""}). Tell Muse.`;
+  };
   const results = await Promise.all(lineIds.map(async (id:string)=>{
-    try { const d = await ls(`SpecialOrder.json?orderLineID=${id}&load_relations=["Customer"]&limit=100`, {}, "po-labels-special");
-      return asArray(d?.SpecialOrder); } catch { specialError = "special-orders scope missing — reconnect Lightspeed once"; return []; }
+    try { const d = await ls(`SpecialOrder.json?orderLineID=${id}&limit=100`, {}, "po-labels-special");
+      return asArray(d?.SpecialOrder); } catch (e) { noteErr(e); return []; }
   }));
-  specials = results.flat();
+  specials = results.flat().filter((x:any)=>lineIds.includes(String(x.orderLineID)));
+  // Fallback: nested specials on the OrderLine itself.
+  if (!specials.length && !specialError) {
+    const nested = await Promise.all(lineIds.map(async (id:string)=>{
+      try {
+        const d = await ls(`OrderLine/${id}.json?load_relations=all`, {}, "po-labels-orderline");
+        const l = d?.OrderLine ?? {};
+        const found = [
+          ...asArray(l.SpecialOrders?.SpecialOrder),
+          ...asArray(l.SpecialOrder?.SpecialOrder),
+          ...(l.SpecialOrder?.specialOrderID ? [l.SpecialOrder] : []),
+        ];
+        return found.map((x:any)=>({ ...x, orderLineID: x.orderLineID ?? id }));
+      } catch { return []; }
+    }));
+    specials = nested.flat();
+  }
+  // Fallback: open special orders, matched client-side (covers a
+  // filter param Lightspeed ignores / paging past the first page).
+  if (!specials.length && !specialError) {
+    try {
+      const d = await ls(`SpecialOrder.json?completed=false&limit=100`, {}, "po-labels-special-open");
+      specials = asArray(d?.SpecialOrder).filter((x:any)=>lineIds.includes(String(x.orderLineID)));
+    } catch (e) { noteErr(e); }
+  }
+  // Dedupe + resolve customer names (no Customer relation exists).
+  const seen = new Set<string>();
+  specials = specials.filter((x:any)=>{
+    const k = String(x.specialOrderID ?? `${x.orderLineID}:${x.customerID}`);
+    if (seen.has(k)) return false; seen.add(k); return true;
+  });
+  const custIds = [...new Set(specials.map((x:any)=>String(x.customerID ?? "")).filter(Boolean))];
+  const custById = new Map<string, any>();
+  await Promise.all(custIds.map(async (cid:string)=>{
+    try { custById.set(cid, (await ls(`Customer/${cid}.json`, {}, "po-labels-customer"))?.Customer ?? {}); }
+    catch { custById.set(cid, {}); }
+  }));
   const items = await Promise.all(lines.map(async (l:any)=>{
     let item:any={};
     try { item = (await ls(`Item/${l.itemID}.json`, {}, "po-labels-item"))?.Item ?? {}; } catch {}
     const custs = specials.filter((x:any)=>String(x.orderLineID)===String(l.orderLineID)).map((x:any)=>{
-      const c=x.Customer??{};
+      const c=x.Customer??custById.get(String(x.customerID??""))??{};
       return { specialOrderID:String(x.specialOrderID??""), customerID:String(x.customerID??c.customerID??""),
-        name:[c.firstName,c.lastName].filter(Boolean).join(" ") || c.company || "Customer",
+        name:[c.firstName,c.lastName].filter(Boolean).join(" ") || c.company || `Customer #${x.customerID??""}`,
         qty:Number(x.unitQuantity||1), contacted: x.contacted==="true"||x.contacted===true };
     });
     return { orderLineID:String(l.orderLineID), itemID:String(l.itemID),
