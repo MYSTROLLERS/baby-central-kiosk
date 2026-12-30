@@ -1,0 +1,176 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Labels — Baby Central Staff</title>
+<style>*{box-sizing:border-box;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif}body{margin:0;background:#fff7fb;padding:18px;color:#26324a}
+.card{max-width:820px;margin:auto;background:#fff;border:3px solid #f3d7e4;border-radius:20px;padding:20px}
+h1{margin:.2em 0}.sub{color:#667085}
+input,button{font-size:18px;padding:12px;border-radius:12px;border:2px solid #ccc}
+button{background:#f18500;color:#fff;font-weight:900;border:0;cursor:pointer}
+button.ghost{background:#fff;border:2px solid #f18500;color:#26324a}
+.tabs{display:flex;gap:10px;margin:16px 0}
+.tab{flex:1;padding:14px;border-radius:999px;border:2px solid #f3d7e4;background:#fff;color:#26324a;font-size:18px;font-weight:900}
+.tab.on{background:#ffd6e7}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row input{flex:1}
+label.f{display:block;font-weight:800;margin:12px 0 5px}
+input.full{width:100%}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:640px){.grid{grid-template-columns:1fr}}
+.item{border:2px solid #eee;border-radius:14px;padding:14px;margin:12px 0}
+.cust{display:flex;gap:10px;align-items:center;margin:8px 0}.err{color:#b00020;font-weight:700}
+.note{background:#eef7ff;border:2px solid #b9dcff;border-radius:14px;padding:12px;margin:14px 0}
+.found{background:#e3f6ea;border:2px solid #7cc79a;border-radius:14px;padding:12px;margin:14px 0;font-weight:800;display:none}
+.result{display:block;width:100%;text-align:left;background:#fff;border:2px solid #f3d7e4;border-radius:14px;padding:12px 14px;margin:8px 0;cursor:pointer;font-size:17px;color:#26324a;font-weight:400}
+.result b{font-size:18px}.result .meta{color:#667085;font-size:15px;margin-top:2px}
+.result:hover{border-color:#f18500}
+.label{width:6in;max-width:100%;height:4in;border:2px solid #000;padding:.25in;margin:14px auto;background:#fff;color:#000;overflow:hidden}
+.label h1{font-size:30px;margin:0}.label h2{font-size:28px;margin:.25em 0}
+.label .it{font-size:23px;font-weight:800}
+@media print{body{background:#fff;padding:0}.card{display:none}.label{margin:0;border:0;page-break-after:always}@page{size:6in 4in;margin:0}}
+</style></head><body><div class="card">
+<a href="staff.html">← Staff</a><h1>🏷️ Labels</h1>
+<p class="sub">Same hold label as always — with a PO #, or without one.</p>
+<div class="row"><input id="pin" type="password" inputmode="numeric" placeholder="Staff PIN" autocomplete="off"></div>
+<div class="tabs">
+  <button class="tab on" id="tabPo" onclick="showTab(true)">With PO #</button>
+  <button class="tab" id="tabNoPo" onclick="showTab(false)">Without PO #</button>
+</div>
+
+<div id="panePo">
+<p>Type PO number. Special-order customers show automatically. Check who to print, then Print.</p>
+<div class="row"><input id="po" inputmode="numeric" placeholder="PO # e.g. 10422"><button onclick="pull()">Pull PO</button></div>
+<p class="err" id="err"></p><div id="names"></div><div id="out"></div>
+<div class="row"><label>Copies <input id="copies" type="number" value="3" min="1" max="10" style="width:80px"></label>
+<label>Arrival <input id="arrival" type="date"></label><button onclick="printLabels()">🖨️ Print labels</button></div>
+</div>
+
+<div id="paneNoPo" style="display:none">
+<div class="note"><b>No PO needed.</b> Find the item in the inventory, tap it, and the label fills in by itself — exact name, SKU, manufact. SKU. Same label as always, just no PO number.</div>
+<label class="f">Customer name *</label>
+<input class="full" id="npCustomer" placeholder="Customer name">
+<label class="f">🔍 Find item in inventory *</label>
+<input class="full" id="npSearch" placeholder="Type item name, SKU, or barcode… e.g. minu bumper" autocomplete="off">
+<div id="npResults"></div>
+<div class="found" id="npFound"></div>
+<label class="f">Item *</label>
+<input class="full" id="npItem" placeholder="Tap an item above — or type it yourself">
+<div class="grid">
+  <div><label class="f">Color</label><input class="full" id="npColor" placeholder="Color"></div>
+  <div><label class="f">Qty</label><input class="full" id="npQty" type="number" min="1" value="1"></div>
+  <div><label class="f">SKU</label><input class="full" id="npSku" placeholder="SKU"></div>
+  <div><label class="f">Manufact. SKU</label><input class="full" id="npMsku" placeholder="Manufact. SKU"></div>
+</div>
+<div class="row" style="margin-top:14px"><label>Copies <input id="npCopies" type="number" value="3" min="1" max="10" style="width:80px"></label>
+<label>Arrival / label date <input id="npArrival" type="date"></label></div>
+<p class="err" id="npErr"></p><div id="npNames"></div>
+<div class="row">
+  <button class="ghost" onclick="npPreview()">Preview label</button>
+  <button onclick="npPrint()">🖨️ Print labels</button>
+</div>
+<p class="sub">Can't find it in inventory? Type the item yourself — printing still works.</p>
+</div>
+</div><div id="labels"></div>
+<script>
+const API="https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/kiosk-quote";let data=null,employeeId="";
+const $=id=>document.getElementById(id);
+$("arrival").value=new Date().toISOString().slice(0,10);
+$("npArrival").value=new Date().toISOString().slice(0,10);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function showTab(po){
+  $("panePo").style.display=po?"":"none";$("paneNoPo").style.display=po?"none":"";
+  $("tabPo").classList.toggle("on",po);$("tabNoPo").classList.toggle("on",!po);
+  $("labels").innerHTML="";
+}
+async function api(body){
+  const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({...body,pin:$("pin").value,employeeId:employeeId||undefined})});
+  return {ok:r.ok,data:await r.json().catch(()=>({}))};
+}
+/* Two workers, same PIN: tap a name, then the same action reruns. */
+function nameChoices(boxId,choices,rerun){
+  $(boxId).innerHTML="<p><b>Two workers use that PIN. Tap your name:</b></p>"+
+    choices.map(c=>`<button class="ghost" style="margin:4px" onclick="pickName('${esc(c.employeeId)}','${boxId}')">${esc(c.name)}</button>`).join("");
+  window._rerun=rerun;
+}
+function pickName(id,boxId){employeeId=id;$(boxId).innerHTML="";if(window._rerun)window._rerun();}
+
+/* ---------- With PO # (unchanged) ---------- */
+async function pull(){$("err").textContent="Pulling…";$("names").innerHTML="";
+ const {ok,data:d}=await api({action:"staff-po-labels",poNumber:$("po").value});
+ if(d.needName){$("err").textContent="";nameChoices("names",d.choices,pull);return}
+ data=d; if(!ok){$("err").textContent=data.error||"Could not pull PO.";$("out").innerHTML="";return}
+ $("err").textContent=data.specialError||"";
+ $("out").innerHTML=`<h2>PO #${esc(data.poNumber)} ${esc(data.vendor)}</h2>`+data.items.map((it,i)=>`
+ <div class="item"><b>${esc(it.description)}</b><br>SKU ${esc(it.customSku)} · Manufact. SKU ${esc(it.manufacturerSku)} · Ordered ${it.quantity} · Received ${it.numReceived}
+ ${it.customers.length?it.customers.map((c,j)=>`<label class="cust"><input type="checkbox" checked data-i="${i}" data-j="${j}"> <b>${esc(c.name)}</b> — qty ${c.qty}</label>`).join(""):'<p>No special-order customer on this item. <input placeholder="Type customer name" data-manual="'+i+'"></p>'}
+ </div>`).join("");
+}
+function printLabels(){if(!data||!data.items){$("err").textContent="Pull a PO first.";return}
+ const copies=Math.max(1,Math.min(10,+$("copies").value||3));
+ const date=new Date($("arrival").value+"T12:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
+ let html="";
+ document.querySelectorAll("input[type=checkbox][data-i]:checked").forEach(cb=>{
+  const it=data.items[+cb.dataset.i],c=it.customers[+cb.dataset.j];
+  for(let k=0;k<copies;k++)html+=poLabel(it,c.name,c.qty,date);});
+ document.querySelectorAll("[data-manual]").forEach(inp=>{if(inp.value.trim()){
+  const it=data.items[+inp.dataset.manual];for(let k=0;k<copies;k++)html+=poLabel(it,inp.value.trim(),1,date);}});
+ if(!html){$("err").textContent="Check at least one customer.";return}
+ $("labels").innerHTML=html;window.print();
+}
+function poLabel(it,name,qty,date){return `<div class="label"><h1>ORDER ON HOLD — DO NOT SELL</h1>
+<h2>${esc(name)}</h2><p class="it">${esc(it.description)}</p>
+<p style="font-size:20px">Qty: ${qty} &nbsp; PO #${esc(data.poNumber)} &nbsp; Arrival: ${esc(date)}</p>
+<p style="font-size:18px">SKU: ${esc(it.customSku)} &nbsp; Manufact. SKU: ${esc(it.manufacturerSku)}</p>
+<p style="font-size:20px">☐ Received &nbsp;&nbsp; ☐ Checked</p></div>`}
+
+/* ---------- Without PO #: find item in inventory ---------- */
+let npHits=[],npTimer=null,npSeq=0;
+$("npSearch").addEventListener("input",()=>{
+  clearTimeout(npTimer);
+  const q=$("npSearch").value.trim();
+  if(q.length<2){$("npResults").innerHTML="";return}
+  npTimer=setTimeout(()=>npSearchRun(q),350);
+});
+async function npSearchRun(q){
+  if(!$("pin").value){$("npErr").textContent="Type your staff PIN at the top first, then search.";return}
+  $("npErr").textContent="";$("npResults").innerHTML='<p class="sub">Searching inventory…</p>';
+  const seq=++npSeq;
+  const {ok,data:d}=await api({action:"staff-inventory-search",query:q});
+  if(seq!==npSeq)return; /* a newer search already ran */
+  if(d.needName){$("npResults").innerHTML="";nameChoices("npNames",d.choices,()=>npSearchRun(q));return}
+  if(!ok){$("npResults").innerHTML="";$("npErr").textContent=d.error||"Inventory search failed. Try again.";return}
+  npHits=d.items||[];
+  $("npResults").innerHTML=npHits.length?npHits.map((it,i)=>
+    `<button class="result" onclick="npPick(${i})"><b>${esc(it.description)}</b>
+    <div class="meta">${[it.customSku?"SKU: "+esc(it.customSku):"",it.manufacturerSku?"Manufact. SKU: "+esc(it.manufacturerSku):"",
+      it.price!=null?"$"+Number(it.price).toFixed(2):"","In store: "+it.qoh].filter(Boolean).join(" · ")}</div></button>`).join("")
+    :'<p class="sub">No match in inventory. Check the spelling, or type the item yourself below.</p>';
+}
+function npPick(i){
+  const it=npHits[i];if(!it)return;
+  $("npItem").value=it.description;$("npSku").value=it.customSku||"";$("npMsku").value=it.manufacturerSku||"";
+  $("npResults").innerHTML="";$("npSearch").value=it.description;
+  const f=$("npFound");f.style.display="block";
+  f.textContent="✓ Found in inventory: "+it.description+" · In store: "+it.qoh+" — label filled in below. Add the color if it is not in the name.";
+  npPreview();
+}
+function npMakeLabel(){
+  const name=$("npCustomer").value.trim(),item=$("npItem").value.trim();
+  if(!name||!item){$("npErr").textContent="Customer name and item are required — find the item above or type it.";return ""}
+  $("npErr").textContent="";
+  const color=$("npColor").value.trim(),qty=Math.max(1,+$("npQty").value||1);
+  const sku=$("npSku").value.trim(),msku=$("npMsku").value.trim();
+  const date=new Date($("npArrival").value+"T12:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
+  const skuLine=[sku?"SKU: "+esc(sku):"",msku?"Manufact. SKU: "+esc(msku):""].filter(Boolean).join(" &nbsp; ");
+  return `<div class="label"><h1>ORDER ON HOLD — DO NOT SELL</h1>
+  <h2>${esc(name)}</h2>
+  <p class="it">${esc(item)}${color?" ("+esc(color)+")":""}</p>
+  <p style="font-size:20px">Qty: ${qty} &nbsp; Arrival: ${esc(date)}</p>
+  ${skuLine?`<p style="font-size:18px">${skuLine}</p>`:""}
+  <p style="font-size:20px">☐ Received &nbsp;&nbsp; ☐ Checked</p></div>`;
+}
+function npPreview(){const h=npMakeLabel();if(h)$("labels").innerHTML=h;}
+function npPrint(){
+  const one=npMakeLabel();if(!one)return;
+  const copies=Math.max(1,Math.min(10,+$("npCopies").value||3));
+  $("labels").innerHTML=one.repeat(copies);window.print();
+}
+</script></body></html>

@@ -24,7 +24,7 @@
 // (baby-central-registry-site/schema.sql). This backend calls those RPCs
 // with the service-role key, so the kiosk page needs no Supabase key at all.
 
-import { createClient } from "jsr:@supabase/supabase-js@2.121.0";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const SUPABASE_URL = env("SUPABASE_URL");
@@ -1796,6 +1796,92 @@ async function staffPoLabels(req: Request, b: any, ip: string) {
     arrivalDate:order.arrivalDate||"", items, specialError });
 }
 
+
+// Staff inventory search for labels without a PO # (Mike Dec 30
+// 2026: "I want it to find the item in the inventory" / "So it can
+// pull sku etc"). PIN-gated like PO labels. Searches Lightspeed
+// Retail Item inventory (incl. in-store-only items the website
+// catalog misses) by description words + exact SKU / manufact. SKU
+// / UPC / EAN, returns exact variant rows with price + in-store
+// qty. Read-only: never changes inventory.
+async function staffInventorySearch(req: Request, b: any, ip: string) {
+  if (await rateLimited(`staff-pin:${ip}`, 10)) return fail(req, "Too many PIN tries. Please wait.", 429);
+  if (await rateLimited(`inventory-search:${ip}`, 240)) return fail(req, "Too many searches. Please wait a bit.", 429);
+  const staff = await verifyStaff(b);
+  if (staff && "ambiguous" in staff) return needName(req, staff.ambiguous);
+  if (!staff) {
+    await audit("inventory-search-pin-wrong", `staff-pin:${ip}`, {});
+    return fail(req, "Wrong PIN.", 403);
+  }
+  const q = clean(b.query, 80);
+  if (q.length < 2) return fail(req, "Type at least 2 letters of the item name, or the SKU / barcode.", 400);
+  const words = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  // Description like-search on the longest word (Lightspeed
+  // field=~,%text% syntax, same as Customer search), then every
+  // typed word must match the row below — "minu bumper" finds
+  // "Minu V3 Bumper Bar" even though the words are not adjacent.
+  const mainWord = [...words].sort((a, b2) => b2.length - a.length)[0] ?? q.toLowerCase();
+  const queries = [
+    `Item.json?description=${encodeURIComponent(`~,%${mainWord}%`)}&limit=50`,
+  ];
+  if (!/\s/.test(q)) {
+    // Exact-code lookups: SKU, manufact. SKU, UPC, EAN, itemCode.
+    for (const f of ["customSku", "manufacturerSku", "upc", "ean", "itemCode"])
+      queries.push(`Item.json?${f}=${encodeURIComponent(q)}&limit=10`);
+  }
+  // ItemShops carries in-store qty (qoh per shop). Prices comes by
+  // default and is NOT loadable (400, Dec 17). If the relation is
+  // rejected, retry the same query plain rather than failing.
+  const runQuery = async (path: string) => {
+    try {
+      const d = await ls(`${path}&load_relations=${encodeURIComponent('["ItemShops"]')}`, {}, "inventory-search");
+      return asArray(d?.Item);
+    } catch {
+      try { return asArray((await ls(path, {}, "inventory-search-plain"))?.Item); }
+      catch { return []; }
+    }
+  };
+  const found = (await Promise.all(queries.map(runQuery))).flat();
+  const sid = await shopId().catch(() => "");
+  const ql = q.toLowerCase();
+  const seen = new Set<string>();
+  const items = found
+    .filter((x: any) => x?.itemID && notArchived(x))
+    .filter((x: any) => {
+      const id = String(x.itemID);
+      if (seen.has(id)) return false; seen.add(id); return true;
+    })
+    .map((x: any) => {
+      const shops = asArray(x.ItemShops?.ItemShop);
+      const mine = shops.filter((sh: any) => !sid || String(sh.shopID) === sid);
+      const qoh = (mine.length ? mine : shops)
+        .reduce((a: number, sh: any) => a + (Number(sh.qoh) || 0), 0);
+      const prices = asArray(x.Prices?.ItemPrice);
+      const amt = parseFloat(prices.find((pr: any) => pr.useType === "Default")?.amount ?? prices[0]?.amount ?? "");
+      return {
+        itemID: String(x.itemID),
+        description: clean(x.description, 200) || "Item",
+        customSku: clean(x.customSku, 80),
+        manufacturerSku: clean(x.manufacturerSku, 80),
+        upc: clean(x.upc || x.ean, 40),
+        price: isFinite(amt) && amt > 0 ? amt : null,
+        qoh,
+        _exact: [x.customSku, x.manufacturerSku, x.upc, x.ean]
+          .some((c: any) => clean(c, 80).toLowerCase() === ql) ? 0 : 1,
+        _hay: `${x.description ?? ""} ${x.customSku ?? ""} ${x.manufacturerSku ?? ""} ${x.upc ?? ""} ${x.ean ?? ""}`.toLowerCase(),
+      };
+    })
+    .filter((x: any) => x._exact === 0 || words.every((w) => x._hay.includes(w)))
+    .sort((a: any, b2: any) => a._exact - b2._exact ||
+      (b2.qoh > 0 ? 1 : 0) - (a.qoh > 0 ? 1 : 0) ||
+      a.description.localeCompare(b2.description))
+    .slice(0, 20)
+    .map(({ _exact, _hay, ...rest }: any) => rest);
+  await audit("staff-inventory-search", `inventory-search:${ip}`,
+    { query: q, results: items.length, employeeName: staff.employeeName });
+  return json(req, { ok: true, query: q, items });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors(req) });
   const url = new URL(req.url);
@@ -1899,6 +1985,7 @@ Deno.serve(async (req) => {
     // blocked (no information leak about which actions exist).
     if (b.action !== "health" && b.action !== "gate-check" &&
         b.action !== "staff-device-unlock" && b.action !== "staff-po-labels" &&
+        b.action !== "staff-inventory-search" &&
         !ipAllowed(req) && !(await deviceTokenAllowed(b.deviceToken))) {
       console.error("kiosk-quote ip-blocked action=" + clean(b.action, 40),
         "ip=" + ip, "ips=" + clientIps(req).join(","));
@@ -1909,7 +1996,7 @@ Deno.serve(async (req) => {
         dbKeySource: SERVICE_KEY_SOURCE, dbConfigured: !!(SUPABASE_URL && SERVICE_KEY),
         ipRestrictionConfigured: KIOSK_ALLOWED_IPS.size > 0,
         ipFix: "2026-12-18g", staffQuoteEmail: STAFF_QUOTE_EMAIL, ipAllowed: ipAllowed(req),
-        staffDeviceUnlock: true, poLabelsConfigured: true,
+        staffDeviceUnlock: true, poLabelsConfigured: true, inventoryLabelsConfigured: true,
         registerSource: LS_REGISTER_ID ? "env" : cachedRegisterId ? "discovered" : "auto-discover" });
       case "gate-check": {
         // Diagnostic only since Mike Dec 18, 2026 (PIN every Shop
@@ -1955,6 +2042,7 @@ Deno.serve(async (req) => {
       case "staff-pin-active": return await staffPinActive(req, b, ip);
       case "staff-device-unlock": return await staffDeviceUnlock(req, b, ip);
       case "staff-po-labels": return await staffPoLabels(req, b, ip);
+      case "staff-inventory-search": return await staffInventorySearch(req, b, ip);
       default: return fail(req, GENERIC, 400);
     }
   } catch (e) {

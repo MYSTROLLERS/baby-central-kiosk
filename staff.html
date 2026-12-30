@@ -1,55 +1,1399 @@
-<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Baby Central Staff — Mark Registry Gifts Purchased</title><script src="config.js"></script>
-<style>body{font-family:-apple-system,Arial,sans-serif;background:#eef6fd;color:#234;padding:28px}
-.form{max-width:560px;margin:30px auto;background:#fff;border-radius:22px;padding:30px}
-h1{font-size:28px}label{display:block;font-weight:800;margin:18px 0 8px;font-size:19px}
-input{width:100%;font-size:24px;padding:14px;border:3px solid #c9dcee;border-radius:14px;box-sizing:border-box}
-button{width:100%;margin-top:24px;background:#2a9d6e;color:#fff;border:none;border-radius:16px;padding:18px;font-size:23px;font-weight:900;cursor:pointer}
-.chips{display:flex;flex-wrap:wrap;gap:10px}
-.chip{width:auto;margin:0;border:3px solid #bcd8f0;background:#fff;color:#234;border-radius:999px;padding:10px 18px;font-size:19px}
-.chip.on{background:#2a7ab8;color:#fff;border-color:#2a7ab8}.chip:disabled{opacity:.45}
-#msg{font-size:20px;margin-top:18px;line-height:1.4}</style></head><body>
-<div class="form"><h1>Registry gifts — payment received</h1>
-<p style="font-size:19px;color:#456">Use this ONLY after the customer paid at the register. It marks the gifts purchased on the registry.</p>
-<label>Quote number</label><input id="q" inputmode="numeric">
-<div class="chips" id="staff"></div>
-<label>Your PIN (same as Lightspeed)</label><input id="pin" type="password" inputmode="numeric" autocomplete="off">
-<button onclick="go()">Payment Received — Mark Purchased</button><div id="msg"></div>
-<p style="font-size:17px;color:#678;margin-top:20px">PIN not set up yet? <a href="staff-setup.html">Staff PIN setup</a> (shared staff PIN needed).</p></div>
+<!doctype html>
+<html lang="en"><head>
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Baby Central Staff</title>
+<script>/* cache self-bust af */(function(){var V="20261225giftimage2";try{var u=new URL(location.href);if(u.searchParams.get("v")!==V&&!sessionStorage.getItem("bc_bust_"+V)){sessionStorage.setItem("bc_bust_"+V,"1");u.searchParams.set("v",V);location.replace(u.toString());}}catch(e){}})();</script>
+<!-- Staff boxes LIVE v=20261224pullrefresh. Mike approved Dec 22 2026 ("much easier"). Pull down at top refreshes (Mike Dec 24).
+     Same staff login/session and backend actions as before.
+     Old page kept at staff-old.html (login-admin lives there). -->
+<style>
+*{box-sizing:border-box;margin:0;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+body{background:#fff8fb;color:#26324a;overscroll-behavior-y:contain}
+#pullRefresh{position:fixed;top:0;left:50%;transform:translate(-50%,-120%);z-index:50;background:#26324a;color:#fff;font-weight:800;border-radius:0 0 16px 16px;padding:12px 18px;box-shadow:0 4px 16px rgba(38,50,74,.25);transition:transform .18s ease;pointer-events:none;white-space:nowrap}
+#pullRefresh.show{transform:translate(-50%,0)}
+.stripes{height:12px;background:repeating-linear-gradient(90deg,#f7a8c4 0 44px,#7fc8e8 44px 88px,#f9d976 88px 132px,#9fe3c0 132px 176px)}
+.wrap{max-width:760px;margin:0 auto;padding:16px 16px 96px}
+.testbar{background:#26324a;color:#fff;text-align:center;font-weight:800;border-radius:12px;padding:10px;margin-bottom:14px;line-height:1.4}
+.testbar.real{background:#b3261e}
+h1{font-size:27px;text-align:center}.sub{text-align:center;color:#5b6b87;margin:4px 0 14px}
+.msg{border-radius:12px;padding:13px;margin:12px 0;display:none;line-height:1.45;font-weight:600}
+.msg.err{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
+.msg.ok{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(min-width:640px){.grid{grid-template-columns:1fr 1fr 1fr}}
+.box{display:block;text-decoration:none;color:inherit;background:#fff;border:3px solid #f3d7e4;border-radius:20px;padding:20px 14px 16px;text-align:center;cursor:pointer;position:relative;min-height:152px}
+.box .ic{font-size:38px}.box .t{font-size:19px;font-weight:800;margin-top:10px}
+.box .d{font-size:13.5px;color:#5b6b87;margin-top:5px;line-height:1.35}
+.count{position:absolute;top:10px;right:10px;background:#e85d92;color:#fff;font-weight:800;font-size:17px;min-width:38px;height:38px;border-radius:19px;display:flex;align-items:center;justify-content:center;padding:0 8px}
+.count.zero{background:#9fe3c0;color:#14532d}
+.box.urgent{border-color:#e85d92;background:#fff0f6;grid-column:1/-1;min-height:0}
+.box.urgent .t{font-size:23px}
+.pink{border-color:#f7a8c4}.blue{border-color:#7fc8e8}.yel{border-color:#f9d976}.mint{border-color:#9fe3c0}
+.view{display:none}.view.on{display:block}
+.back{background:#fff;border:2px solid #f3d7e4;border-radius:12px;font-size:16px;font-weight:700;padding:10px 16px;cursor:pointer}
+.vtitle{font-size:24px;font-weight:800;margin:14px 0 4px}.vsub{color:#5b6b87;margin-bottom:16px;line-height:1.45}
+.card{background:#fff;border:2px solid #f3d7e4;border-radius:16px;padding:16px;margin-bottom:12px}
+.row1{display:flex;justify-content:space-between;gap:10px}.name{font-size:18px;font-weight:800}
+.amt{font-size:19px;font-weight:800;color:#c2185b;white-space:nowrap}
+.meta{color:#5b6b87;font-size:14px;margin-top:4px;line-height:1.5;word-break:break-word}
+.badge{display:inline-block;font-size:12px;font-weight:800;border-radius:8px;padding:3px 9px;margin-top:8px}
+.b-wait{background:#fef3c7;color:#92400e}.b-ok{background:#dcfce7;color:#14532d}
+.b-need{background:#ffe4e6;color:#9f1239}.b-info{background:#e0f2fe;color:#075985}
+.pos-badge{display:inline-block;background:#16a34a;color:#fff;font-weight:900;font-size:14px;border-radius:999px;padding:5px 12px;margin-top:4px;box-shadow:0 1px 4px rgba(22,163,74,.45)}
+.actions{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.btn{flex:1;min-width:130px;border:0;border-radius:12px;padding:14px;font-size:16px;font-weight:800;cursor:pointer;text-align:center;text-decoration:none}
+.btn:disabled{opacity:.55}
+.green{background:#2e9e62;color:#fff}.pinkb{background:#e85d92;color:#fff}
+.white{background:#fff;border:2px solid #f3d7e4;color:#26324a}.grey{background:#eef2f7;color:#5b6b87}.redb{background:#dc2626;color:#fff}
+input,select{width:100%;font-size:18px;padding:15px;border:2px solid #f3d7e4;border-radius:12px;margin-bottom:12px;background:#fff}
+.editform{border-top:2px dashed #f3d7e4;margin-top:12px;padding-top:4px}.editform .check{margin-bottom:10px}
+label{display:block;font-weight:700;margin:12px 0 6px}
+.progress{height:12px;background:#f3d7e4;border-radius:6px;overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;background:#e85d92}
+.bottomnav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:2px solid #f3d7e4;display:flex;z-index:5}
+.bottomnav button{flex:1;background:none;border:0;padding:10px 4px 14px;font-size:14px;font-weight:700;color:#5b6b87;cursor:pointer}
+.bottomnav button .ic{display:block;font-size:23px}.bottomnav button.on{color:#c2185b}
+.hidden{display:none!important}
+.check{display:flex;gap:10px;align-items:center;background:#fff;border:2px solid #f3d7e4;border-radius:12px;padding:13px 14px;margin:0 0 14px;font-weight:800;cursor:pointer}
+.check input{width:24px;height:24px;margin:0;accent-color:#e85d92}.note{border-radius:12px;padding:11px 13px;margin-top:10px;font-weight:700;line-height:1.45}
+.note.y{background:#fff8e6;border:1px solid #f0d48a;color:#7a5a00}
+.note.r{background:#fdecec;border:1px solid #f3b8b8;color:#8a1f1f}
+.note.g{background:#eefaf2;border:1px solid #a8dfc5;color:#14532d}
+.coupon{font-size:22px;font-weight:900;letter-spacing:.03em}
+textarea{width:100%;font-size:15px;padding:10px;border:1px solid #ccc;border-radius:10px;margin-top:10px}
+.foot{text-align:center;color:#5b6b87;margin:22px 0 6px;line-height:1.6}.foot a{font-weight:800;color:#c2185b}
+.giftPreview{width:100%;height:auto;display:block;border-radius:16px;margin-top:12px;background:#fdeef4}.giftPreviewNote{font-size:13.5px;color:#5b6b87;margin-top:6px;line-height:1.4}
+.who{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.who .sp{flex:1}.smallbtn{border:0;border-radius:10px;padding:10px 14px;font-weight:800;cursor:pointer;background:#eef2f7;color:#26324a;text-decoration:none}
+</style></head><body><div id="pullRefresh">↓ Pull to refresh</div><div class="stripes"></div><div class="wrap">
+<div class="testbar hidden" id="testbar"></div>
+<div id="msg" class="msg"></div>
+
+<section class="card" id="loginCard">
+  <h1 style="text-align:left">Baby Central Staff</h1>
+  <p class="sub" style="text-align:left">Log in with your staff username and password.</p>
+  <label>Username</label><input id="username" autocomplete="username" autocapitalize="none">
+  <label>Password</label><input id="password" type="password" autocomplete="current-password">
+  <button class="btn pinkb" id="loginBtn" style="width:100%">Log in</button>
+  <p class="meta">First time only: leave username blank, put your staff PIN in the password box.</p>
+</section>
+
+<div id="app" class="hidden">
+<div class="who"><div><b id="who"></b><br><span class="meta" id="lockIn"></span></div><span class="sp"></span>
+<button class="smallbtn" id="refreshBtn">↻ Refresh</button>
+<button class="smallbtn" id="logoutBtn">Log out</button></div>
+
+<section class="view on" id="v-home"><h1>Baby Central Staff</h1>
+<p class="sub">Tap a box. Only what needs you.</p><div class="grid" id="boxes"></div></section>
+
+<section class="view" id="v-needs"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle" id="needsTitle">🔔 Needs action</div><p class="vsub">Everything waiting for staff, in one list. Tap the button when it is done.</p>
+<div id="needsList"></div></section>
+
+<section class="view" id="v-orders"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🎁 Gift orders</div><p class="vsub">Single gifts sent to a friend. Newest first. Archive hides a gift (paid too). Money, note and text do not change. Cancel gift is only for unpaid gifts — press it, then type CANCEL. It cancels and archives, with no refund sent.</p>
+<label class="check"><input type="checkbox" id="showArchivedOrders"> Show archived</label>
+<div id="ordersList"></div></section>
+
+<section class="view" id="v-groups"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">👥 Group gifts</div><p class="vsub">One box per group. A group with money collected cannot be archived until the deposit is made — it always shows. $0 groups and deposited groups can be archived.</p>
+<label class="check"><input type="checkbox" id="showArchivedGroups"> Show archived</label>
+<div id="groupsList"></div></section>
+
+<section class="view" id="v-birth"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">👶 Birth approvals</div><p class="vsub">Approve = real BABY gift card made in Lightspeed. New customer will be added to Lightspeed if the cell is not there. $10 one baby, $20 twins. Purchase $100 or more. Text the code to parents by hand. Archive hides only — cards and money do not change.</p>
+<label class="check"><input type="checkbox" id="showArchivedBirths"> Show archived</label>
+<div class="manualBirth"></div>
+<div id="birthList"></div></section>
+
+<section class="view" id="v-tv"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">📺 Babies TV</div><p class="vsub"><b>Live on TV now</b> is the list showing on the store TV. Tap <b>Edit</b> on any baby to fix names, date, or Boy/Girl/Twins. Tap <b>Show on TV</b> and a waiting baby joins the Dimples list within a minute. Hide takes a baby off. Friend-posted babies and TV “No” never show.</p>
+<div class="manualBirth"></div>
+<div id="tvList"></div></section>
+
+<section class="view" id="v-texts"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">💬 Text waiting</div><p class="vsub">Text the customer by hand. Then tap “Text sent”. Sent and archived texts are hidden — turn on Show archived / sent to see them again and copy the message. Archived gifts can be brought back with Unarchive.</p>
+<label class="check"><input type="checkbox" id="showArchivedTexts"> Show archived / sent</label>
+<div id="textsList"></div></section>
+
+<section class="view" id="v-pay"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">💵 Payment seen</div><p class="vsub">Money goes in only after staff see Zelle / Venmo. Archived payments are hidden — turn on Show archived to bring one back with Unarchive.</p>
+<label class="check"><input type="checkbox" id="showArchivedPay"> Show archived</label>
+<div id="payList"></div></section>
+
+<section class="view" id="v-pricematch"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🏷️ Price Match</div><p class="vsub">Customer found it cheaper. Tap their link to check. Approve = customer gets an email with the matched price and a PM discount code locked to this product only, 1 use, good 7 days. Decline = pick 1 of 12 reasons, customer gets that reason by email.</p>
+<label class="check"><input type="checkbox" id="showArchivedPm"> Show archived</label>
+<div id="pmList"></div></section>
+
+<section class="view" id="v-today"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🧮 Today's gift total</div><p class="vsub">Single gift certificates paid on the chosen day (New York date). Pick a different date to search another day. Archived, cancelled and unpaid are not in the paid total.</p>
+<div id="todayList"></div></section>
+
+
+<section class="view" id="v-funnel"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">📊 Gift funnel</div><p class="vsub">“Send to a friend” — how many people started and how far they got. Counts only, no names until an order is created. Venmo/Zelle count as Paid only after staff confirm payment seen and the customer page shows it done, so Paid can read low for manual payments.</p>
+<div class="actions" style="margin:10px 0">
+<button class="btn pinkb" id="funnelTodayBtn">Today</button>
+<button class="btn white" id="funnelWeekBtn">This week</button>
+<button class="btn white" id="funnelRefreshBtn">↻ Refresh</button></div>
+<div id="funnelList"></div></section>
+
+<section class="view" id="v-balance"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🔎 Check balance</div><p class="vsub">Last name OR phone number. No need for both.</p>
+<input id="balLast" placeholder="Last name, like Cohen" autocomplete="off">
+<input id="balCell" placeholder="Phone, like 718-555-4821" inputmode="tel" autocomplete="off">
+<button class="btn pinkb" id="balBtn" style="width:100%">Check</button>
+<div id="balRes" style="margin-top:14px"></div></section>
+
+<section class="view" id="v-registry"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🍼 Gift Registry</div><p class="vsub">Archive hides it from the staff list only. Parents can still log in.</p>
+<div id="registryList"></div>
+<div class="actions"><a class="btn white" href="registry-staff.html">Open full registry page</a></div></section>
+
+<section class="view" id="v-search"><button class="back" onclick="go('home')">← All boxes</button>
+<div class="vtitle">🧾 Search</div><p class="vsub">Name, phone, or code.</p>
+<input id="q" type="search" placeholder="Type here…" autocomplete="off">
+<button class="btn pinkb" id="searchBtn" style="width:100%">Search</button>
+<div id="searchList" style="margin-top:14px"></div></section>
+</div>
+</div>
+<nav class="bottomnav hidden" id="bottomnav">
+<button id="nav-home" class="on" onclick="go('home')"><span class="ic">🏠</span>Boxes</button>
+<button id="nav-needs" onclick="go('needs')"><span class="ic">🔔</span><span id="navNeeds">Needs action</span></button>
+<button id="nav-search" onclick="go('search')"><span class="ic">🧾</span>Search</button></nav>
+<script src="config.js"></script>
 <script>
-let employeeId='';
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+"use strict";
+const CFG=window.GIFT_CONFIG||{apiBase:"https://sywoefzcfpeazlfdgltk.supabase.co/functions/v1/gift-money"};
+const $=(id)=>document.getElementById(id);
+const DEMO=new URLSearchParams(location.search).has("demo");
+const SESSION_KEY="bc_gift_staff_session_v1"; // shared with staff.html
+let staffToken="",expiresAt=0,lockTimer=null;
+let DATA={orders:[],groups:[],births:[],registries:[],regStats:null,priceMatch:[],appointments:[],tvBoard:[],tvEdits:[]};
+const PM_REASONS=["Different model","Different color or size","Out of stock at the other store","Not an authorized dealer","Marketplace / third-party seller","Clearance, open-box, or floor sample","Price needs a coupon or promo code","Members-only / loyalty price","With shipping, their total is not lower","That sale already ended","Bundle or free-gift deal — not the same offer","Cannot verify — link/photo unclear, please resend"];
+let showArchivedOrders=false,showArchivedBirths=false,showArchivedGroups=false,showArchivedPm=false,showArchivedTexts=false,showArchivedPay=false;
+const esc=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const moneyNum=(t)=>{const n=parseFloat(String(t||"").replace(/[^0-9.]/g,""));return isNaN(n)?0:n;};
+const fmtDate=(v)=>{const m=String(v||"").match(/^(\d{4})-(\d{2})-(\d{2})/);return m?m[2]+"-"+m[3]+"-"+m[1]:String(v||"");};
+const fmtDatesInText=(v)=>String(v||"").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g,"$2-$3-$1");
+const when=(v)=>v?new Date(v).toLocaleString("en-US",{month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):"";
+function show(kind,text,stay){const m=$("msg");m.className="msg "+kind;m.textContent=text||"";
+  m.style.display=text?"block":"none";if(text&&!stay)m.scrollIntoView({behavior:"smooth",block:"center"});}
 async function api(action,body){
-  // Staff device token (PIN once on the ordering page, Dec 18 2026):
-  // lets this phone past the store-IP lock. Same origin storage.
-  let deviceToken;try{const d=JSON.parse(localStorage.getItem('babyCentralStaffDeviceV1')||'null');
-    if(d&&d.token&&d.expiresAt>Date.now())deviceToken=d.token}catch(e){}
-  const r=await fetch(window.KIOSK_CONFIG.apiBase,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({action,...body,deviceToken})});
+  if(DEMO)return demoApi(action,body||{});
+  const r=await fetch(CFG.apiBase,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,staffToken,...(body||{})})});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||d.error)throw new Error(d.error==='This ordering page only works in the store.'
-    ?'This phone is not unlocked yet. Open the ordering page, tap "Staff? Unlock this phone", enter your PIN once, then come back here.'
-    :(d.error||'Something went wrong.'));
+  if(!r.ok||d.ok===false)throw new Error(d.error||("Something went wrong (HTTP "+r.status+")."));
   return d;
 }
-function showChoices(choices){
-  document.getElementById('staff').innerHTML='<label style="width:100%">Two workers use that PIN — tap your name:</label>'
-    +choices.map(m=>`<button class="chip" onclick="pick('${esc(m.employeeId)}')">${esc(m.name)}</button>`).join('');}
-function pick(id){employeeId=id;go()}
-async function go(){
-  const msg=document.getElementById('msg');msg.textContent='Working…';
+/* Appointments backend (same staff login token). day before an
+   appointment, its reminder also shows in Needs action (Mike Dec 24/28).
+   The staff reminder email is unchanged. */
+const APPT_API=String(CFG.apiBase||"").replace(/gift-money\/?$/,"appointments");
+async function apptApi(action,body){
+  if(DEMO)return demoApptApi(action,body||{});
+  const r=await fetch(APPT_API,{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action,staffToken,...(body||{})})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.ok===false)throw new Error(d.error||("Appointments load failed (HTTP "+r.status+")."));
+  return d;
+}
+/* ---------- demo data (mock only, nothing saved) ---------- */
+let demoState=null;
+function demoData(){
+  if(demoState)return demoState;
+  const now=new Date().toISOString();
+  demoState={
+   orders:[
+    {id:"1",code:"GM-DEMO01",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$52",fee:"$0",
+     recipientName:"Cynthia L.",recipientPhone:"9175559034",buyerName:"Aunt Rosa",buyerPhone:"7185551111",
+     fromName:"Aunt Rosa",message:"Mazel tov!",amount:"$52",archived:false,noteStatus:"done",
+     paidAt:now,textStatus:"manual_pending",error:"Text waiting in staff queue (manual provider).",createdAt:now,
+     textPreview:"Hi Cynthia! You received a $52 gift at Baby Central from Aunt Rosa. It is in your account."},
+    {id:"4",code:"GM-DEMO04",status:"pending_payment",paymentMethod:"stripe",paymentAmount:"$25",fee:"$0",
+     recipientName:"Test Recipient",recipientPhone:"9175550004",buyerName:"Test Buyer",buyerPhone:"7185550004",
+     fromName:"Test Buyer",message:"",amount:"$25",archived:false,noteStatus:"pending",
+     textStatus:"pending",error:"",createdAt:now,textPreview:""},
+    {id:"5",code:"GM-DEMO05",status:"manual_pending",paymentMethod:"venmo",paymentAmount:"$25.58",fee:"$0.58",
+     recipientName:"Old Test",recipientPhone:"9175550005",buyerName:"Test Buyer",buyerPhone:"7185550005",
+     fromName:"Test Buyer",message:"",amount:"$25",archived:true,archivedBy:"Mike",
+     archivedAt:now,noteStatus:"pending",textStatus:"pending",error:"",createdAt:now,textPreview:""},
+    {id:"6",code:"GM-DEMO06",status:"fulfilled",paymentMethod:"stripe",paymentAmount:"$126",fee:"$0",
+     recipientName:"Gaby C.",recipientPhone:"9175556788",buyerName:"Debbie T.",buyerPhone:"7185556666",
+     fromName:"Debbie T.",message:"Mabrook on your baby",amount:"$126",archived:false,noteStatus:"done",
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:"Hi Gaby! You received a $126 gift at Baby Central from Debbie T. It is in your account."},
+    {id:"2",code:"GM-DEMO02",status:"manual_pending",paymentMethod:"zelle",paymentAmount:"$100",fee:"$0",
+     recipientName:"Allison Y.",recipientPhone:"9175554821",buyerName:"The Cohens",buyerPhone:"7185552222",
+     fromName:"The Cohens",message:"",amount:"$100",archived:false,noteStatus:"pending",
+     textStatus:"pending",error:"",createdAt:now,textPreview:""},
+    {id:"3",code:"GM-DEMO03",status:"fulfilled",paymentMethod:"group",paymentAmount:"$75",fee:"$0",
+     recipientName:"Muriel B.",recipientPhone:"9175552210",buyerName:"Michelle B.",buyerPhone:"7185553333",
+     fromName:"Michelle and Zachary",message:"",amount:"$75",archived:false,noteStatus:"done",
+     paidAt:now,textStatus:"manual_sent",error:"",createdAt:now,textPreview:"Hi Muriel! You received a $75 group gift at Baby Central. It is in your account."}],
+   groups:[
+    {id:"g1",code:"GG-DEMO01",status:"open",archived:false,finalOrderId:null,title:"Muriel's Baby Gift",
+     recipientName:"Muriel B.",recipientPhone:"9175552210",organizerName:"Joyce B.",organizerPhone:"7185554444",
+     goal:"$225",collected:"$150",deadlineAt:"2027-01-04T23:59:00",error:"",createdAt:now,
+     contributions:[
+      {id:"c1",code:"GC-DEMO01",status:"paid",name:"Joyce B.",phone:"7185554444",message:"",amount:"$75",paymentMethod:"stripe",paymentAmount:"$75",fee:"$0"},
+      {id:"c2",code:"GC-DEMO02",status:"paid",name:"Esther R.",phone:"7185555555",message:"",amount:"$75",paymentMethod:"stripe",paymentAmount:"$75",fee:"$0"},
+      {id:"c3",code:"GC-DEMO03",status:"manual_pending",name:"Rachel S.",phone:"7185556666",message:"",amount:"$25",paymentMethod:"venmo",paymentAmount:"$25.58",fee:"$0.58"}]},
+    {id:"g2",code:"GG-DEMO02",status:"completed",archived:false,finalOrderId:"3",title:"Muriel's Gift",
+     recipientName:"Muriel B.",recipientPhone:"9175552210",organizerName:"Michelle B.",organizerPhone:"7185553333",
+     goal:"$75",collected:"$75",deadlineAt:now,error:"",createdAt:now,
+     contributions:[{id:"c4",code:"GC-DEMO04",status:"paid",name:"Michelle B.",phone:"7185553333",message:"",amount:"$75",paymentMethod:"stripe",paymentAmount:"$75",fee:"$0"}]},
+    {id:"g3",code:"GG-DEMO03",status:"open",archived:true,archivedBy:"Mike",finalOrderId:null,title:"Test Group $0",
+     recipientName:"Test Recipient",recipientPhone:"9175550003",organizerName:"Test Buyer",organizerPhone:"7185550003",
+     goal:"$100",collected:"$0",deadlineAt:now,error:"",createdAt:now,contributions:[]}],
+   births:[
+    {code:"BN-DEMO01",status:"pending",parentName:"Cohen family",cell:"9175554821",cellLast4:"4821",
+     babyName:"",kind:"girl",birthDate:"2026-12-20",parentConfirm:true,tvPermission:true,tvStatus:"waiting",
+     whatsappPermission:true,welcomeText:true,duplicateWarning:"",error:"",
+     couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now},
+    {code:"BN-DEMO02",status:"approved",parentName:"Levy family",cell:"9175557777",cellLast4:"7777",
+     babyName:"",kind:"twins_girls",birthDate:"2026-12-18",parentConfirm:true,tvPermission:true,tvStatus:"on",
+     whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",
+     couponCode:"BABY-022027-1020",coupon:"$20",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now},
+    {code:"BN-DEMO03",status:"pending",submittedBy:"friend",submitterName:"Rachel S.",submitterCell:"7185556666",
+     parentName:"Gold family",cell:"",cellLast4:"",
+     babyName:"",kind:"boy",birthDate:"2026-12-21",parentConfirm:false,tvPermission:false,
+     whatsappPermission:false,welcomeText:false,duplicateWarning:"",error:"",
+     couponCode:null,coupon:null,couponStatus:null,couponExpiresAt:null,createdAt:now},
+    {code:"BN-DEMO04",status:"approved",parentName:"Archived family",cell:"9175554444",cellLast4:"4444",
+     babyName:"",kind:"boy",birthDate:"2026-12-10",parentConfirm:true,tvPermission:false,
+     whatsappPermission:false,welcomeText:true,duplicateWarning:"",error:"",archived:true,
+     archivedBy:"Mike",archivedAt:now,
+     couponCode:"BABY-022027-1010",coupon:"$10",couponStatus:"active",couponExpiresAt:"2027-02-20",createdAt:now}],
+   priceMatch:[{id:"pm1",code:"PMR-DEMO01",status:"waiting",customerName:"Sarah Cohen",customerCell:"9175554821",customerEmail:"sarah@example.com",product:"Chicco Close to You SE Bassinet",variant:"Color: Charcoal",productUrl:"",ourPrice:"$249.99",theirPrice:"$199.99",theirStore:"Other Store",theirLink:"https://example.com/item",note:"",matchedPrice:null,approvalCode:null,declineReason:null,archived:false,createdAt:now}],
+   appointments:[{id:"appt-demo1",code:"AP-DEMO01",status:"booked",
+     label:"Layette Clothing — 1 Hr 30 Min (1 gender)",name:"Demo Customer",
+     phone:"9175550123",startsAt:new Date(Date.now()+12*3600e3).toISOString(),
+     endsAt:new Date(Date.now()+13.5*3600e3).toISOString(),
+     when:"Tomorrow (demo)",reminderStatus:"pending",confirmed:false,
+     needsActionDue:true,
+     reminderText:"Hi Demo Customer, this is Baby Central — reminder: your appointment is tomorrow. Please tap to confirm: https://gift.mystrollers.com/appointments.html"}],
+   registries:[{code:"DEMO01",parents:"Allison Y.",dueDate:"2026-12-25",archived:false,
+     wantedQty:21,purchasedQty:8,neededQty:13,totalCents:172000,purchasedCents:64000}],
+   regStats:{registries:1}};
+  return demoState;
+}
+function demoApptApi(action,body){
+  const D=demoData();
+  if(action==="staff-needs-action"||action==="staff-list"){
+    const rows=(D.appointments||[]).filter(apptNeedsAction);
+    return Promise.resolve({ok:true,count:rows.length,appointments:rows});}
+  if(action==="staff-mark-reminder-sent"){
+    const a=(D.appointments||[]).find(x=>x.id===body.id);
+    if(a)a.reminderStatus="sent";
+    return Promise.resolve({ok:true,message:"Reminder marked sent ✓ (demo)"});}
+  return Promise.resolve({ok:true});
+}
+function demoApi(action,body){
+  const D=demoData();
+  if(action==="staff-login"||action==="staff-unlock")
+    return Promise.resolve({ok:true,staffToken:"demo",employeeName:"Mike",role:"admin",
+      expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
+  if(action==="staff-logout")return Promise.resolve({ok:true});
+  if(action==="staff-admin-verify"){
+    if(String(body.username||"").toLowerCase()==="mike"&&body.password==="demo-admin")
+      return Promise.resolve({ok:true,admin:true,employeeName:"Mike"});
+    return Promise.reject(new Error("Wrong admin username or password."));}
+  if(action==="staff-funnel")return Promise.resolve({ok:true,
+    today:{started:42,searched:31,found:24,send:18,checkout:14,paid:11},
+    week:{started:210,searched:160,found:128,send:96,checkout:74,paid:58}});
+  if(action==="staff-search"){
+    const q=String(body.query||"").toLowerCase();
+    const rows=D.orders.filter(o=>(body.archivedOnly?o.archived:(body.showArchived||!o.archived))&&(!q||
+      (o.recipientName+" "+o.fromName+" "+o.buyerName+" "+o.code+" "+o.recipientPhone+" "+o.buyerPhone).toLowerCase().includes(q)));
+    return Promise.resolve({ok:true,orders:rows});}
+  if(action==="staff-groups")return Promise.resolve({ok:true,groups:D.groups});
+  if(action==="staff-birth-list")
+    return Promise.resolve({ok:true,mode:"live",waiting:D.births.filter(b=>!b.archived&&birthWaiting(b)).length,announcements:D.births});
+  if(action==="staff-price-match-list")
+    return Promise.resolve({ok:true,requests:D.priceMatch,waiting:D.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).length});
+  const pm=D.priceMatch.find(r=>r.id===body.requestId);
+  if(pm&&action==="staff-price-match-approve"){pm.status="approved";pm.matchedPrice=pm.theirPrice;pm.approvalCode="PM-DEMO01";pm.discount="$50.00";pm.discountReady=true;pm.decidedBy="Mike";
+    return Promise.resolve({ok:true,message:"Approved ✓ Discount code PM-DEMO01 takes $50.00 off automatically at checkout. Customer emailed. (demo)"});}
+  if(pm&&action==="staff-price-match-decline"){if(!body.reasonIndex)return Promise.reject(new Error("Pick 1 of the 12 decline reasons first."));
+    pm.status="declined";pm.declineReason=PM_REASONS[body.reasonIndex-1];pm.decidedBy="Mike";
+    return Promise.resolve({ok:true,message:"Declined. Customer emailed the reason. (demo)"});}
+  if(pm&&action==="staff-price-match-archive"){if(pm.status==="waiting")return Promise.reject(new Error("Still waiting. Approve or decline first."));pm.archived=true;}
+  if(pm&&action==="staff-price-match-unarchive")pm.archived=false;
+  if(action==="staff-registries")
+    return Promise.resolve({ok:true,stats:D.regStats,registries:D.registries});
+  if(action==="staff-balance-lookup")
+    return Promise.resolve({ok:true,matches:[{displayName:"Cohen, Sarah",phoneLast4:"4821",
+      balance:"$132.50",owed:"$0",accountCount:1,status:"available"}]});
+  // Demo actions mutate memory only.
+  const ord=D.orders.find(o=>o.id===body.orderId);
+  if(action==="staff-confirm-manual"&&ord){ord.status="fulfilled";ord.textStatus="manual_pending";
+    ord.textPreview="Hi "+ord.recipientName+"! Your gift is in your account at Baby Central.";}
+  if(action==="staff-mark-text-sent"&&ord)ord.textStatus="manual_sent";
+  if(action==="staff-archive"&&ord){
+    if(orderActionNeeded(ord))
+      return Promise.reject(new Error("This gift still needs staff action, so it stays on the list. Finish the payment check / text / retry first, then archive."));
+    ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();}
+  if(action==="staff-unarchive"&&ord){ord.archived=false;ord.archivedBy=null;ord.archivedAt=null;}
+  if(action==="staff-cancel-order"&&ord){
+    if(String(body.confirmCode||"").trim().toUpperCase()!=="CANCEL")
+      return Promise.reject(new Error("Wrong code. Gift was NOT cancelled. Type CANCEL exactly."));
+    if(!["pending_payment","manual_pending"].includes(ord.status))
+      return Promise.reject(new Error("Cannot cancel here — Cancel is only for unpaid gifts. No refund was sent."));
+    ord.status="cancelled";ord.archived=true;ord.archivedBy="Mike";ord.archivedAt=new Date().toISOString();
+    return Promise.resolve({ok:true,order:ord,message:"Cancelled "+ord.code+" and archived it. No money was added and no refund was sent. (demo)"});}
+  for(const g of D.groups){const c=(g.contributions||[]).find(x=>x.id===body.contributionId);
+    if(c&&action==="staff-group-confirm")c.status="paid";
+    if(c&&action==="staff-group-cancel")c.status="cancelled";
+    if(g.id===body.groupId&&action==="staff-group-close")g.status="completed";
+    if(g.id===body.groupId&&action==="staff-group-archive"){
+      if(!groupCanArchive(g))return Promise.reject(new Error("Pending deposit — cannot archive. This group has "+g.collected+" collected and the deposit was not made yet."));
+      g.archived=true;}
+    if(g.id===body.groupId&&action==="staff-group-unarchive")g.archived=false;}
+  const b=D.births.find(x=>x.code===body.code);
+  if(b&&action==="staff-birth-approve"&&body.target==="friend"){b.friendStatus="active";
+    b.friendCode="FRIEND-022027-1005";b.friendGift="$5";b.friendExpiresAt="2027-02-20";}
+  else if(b&&action==="staff-birth-approve"){b.status="approved";b.couponStatus="active";
+    b.coupon=String(b.kind).indexOf("twins")===0?"$20":"$10";b.couponCode=String(b.kind).indexOf("twins")===0?"BABY-022027-1020":"BABY-022027-1010";
+    b.couponExpiresAt="2027-02-20";}
+  if(b&&action==="staff-birth-reject"){b.status="rejected";b.rejectReason=body.reason||"";b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-archive"){b.archived=true;b.archivedBy="Mike";b.archivedAt=new Date().toISOString();
+    return Promise.resolve({ok:true,archived:true,announcement:b,message:"Archived. Hidden unless Show archived is on. Gift cards and money did not change. (demo)"});}
+  if(b&&action==="staff-birth-unarchive"){b.archived=false;b.archivedBy=null;b.archivedAt=null;
+    return Promise.resolve({ok:true,archived:false,announcement:b,message:"Moved back to the list. (demo)"});}
+  if(b&&(action==="staff-birth-approve")){b.archived=false;b.archivedBy=null;b.archivedAt=null;}
+  if(b&&action==="staff-birth-parent-yes"){
+    if(body.channel==="whatsapp"||body.channel==="both"){b.whatsappPermission=true;b.parentYesWhatsappAt=new Date().toISOString();}
+    if(body.channel==="tv"||body.channel==="both"){b.tvPermission=true;b.parentYesTvAt=new Date().toISOString();if(b.tvStatus!=="on")b.tvStatus="waiting";}
+    b.archived=false;b.archivedBy=null;b.archivedAt=null;
+    return Promise.resolve({ok:true,announcement:b,message:"Parent YES saved ✓ (demo)"});}
+  if(b&&action==="staff-birth-edit"){b.parentName=body.parentName;b.babyName=body.babyName;b.kind=body.kind;b.birthDate=body.birthDate;b.cell=body.cell;if(typeof body.tvPermission==="boolean"){b.tvPermission=body.tvPermission;if(body.tvPermission){b.parentYesTvAt=b.parentYesTvAt||new Date().toISOString();if(!["on","hidden","waiting"].includes(b.tvStatus))b.tvStatus="waiting";}else b.tvStatus="none";}if(typeof body.whatsappPermission==="boolean"){b.whatsappPermission=body.whatsappPermission;if(body.whatsappPermission)b.parentYesWhatsappAt=b.parentYesWhatsappAt||new Date().toISOString();}return Promise.resolve({ok:true,announcement:b,message:"Saved ✓ (demo)"});}
+  if(action==="staff-birth-manual"){
+    if(body.showNow&&!body.tvPermission)return Promise.reject(new Error("Parents must say YES to Babies TV first. (demo)"));
+    const nb={code:"BN-DEMO"+Math.floor(10+Math.random()*89),status:"manual",submittedBy:"staff",parentName:body.parentName,babyName:body.babyName,kind:body.kind,birthDate:body.birthDate,cell:body.cell,cellLast4:String(body.cell||"").slice(-4),parentConfirm:false,tvPermission:!!body.tvPermission,whatsappPermission:!!body.whatsappPermission,tvStatus:body.showNow?"on":body.tvPermission?"waiting":"none",createdAt:new Date().toISOString()};
+    D.births.unshift(nb);
+    return Promise.resolve({ok:true,announcement:nb,message:"Added ✓ (demo)"});}
+  if(b&&action==="staff-birth-tv"){b.tvStatus=body.tvStatus;
+    return Promise.resolve({ok:true,announcement:b,message:body.tvStatus==="on"?"On TV ✓ (demo)":"Hidden from TV. (demo)"});}
+  return Promise.resolve({ok:true,message:"Done ✓ (demo — nothing saved)"});
+}
+/* ---------- session (shared with staff.html) ---------- */
+function saveSession(d){if(DEMO)return;try{localStorage.setItem(SESSION_KEY,JSON.stringify({
+  staffToken:d.staffToken,expiresAt:d.expiresAt,employeeName:d.employeeName,role:d.role}));}catch(e){}}
+function clearSession(){try{localStorage.removeItem(SESSION_KEY);}catch(e){}}
+function enter(d){
+  staffToken=d.staffToken;expiresAt=new Date(d.expiresAt).getTime();
+  $("loginCard").classList.add("hidden");$("app").classList.remove("hidden");
+  $("bottomnav").classList.remove("hidden");
+  $("who").textContent="Logged in: "+(d.employeeName||"staff");
+  const tick=()=>{const ms=expiresAt-Date.now();
+    if(ms<=0){logout(true);return;}
+    $("lockIn").textContent="Auto log out in "+Math.floor(ms/3600e3)+"h "+
+      String(Math.floor(ms/60e3)%60).padStart(2,"0")+"m";};
+  tick();clearInterval(lockTimer);lockTimer=setInterval(tick,30000);
+  loadAll();
+  try{const v=sessionStorage.getItem("bc_view");
+    if(v&&$("v-"+v))go(v);}catch(e){}
+}
+function logout(expired){
+  todayUnlocked=false;
+  const t=staffToken;staffToken="";clearInterval(lockTimer);clearSession();
+  if(t&&!expired)api("staff-logout",{}).catch(()=>{});
+  $("app").classList.add("hidden");$("bottomnav").classList.add("hidden");
+  $("loginCard").classList.remove("hidden");
+  if(expired)show("err","Staff sign-in expired. Log in again.");
+}
+$("loginBtn").onclick=async()=>{
+  show("err","");
+  try{const u=$("username").value.trim(),pw=$("password").value;
+    const d=u?await api("staff-login",{username:u,password:pw})
+             :await api("staff-unlock",{pin:pw.trim()});
+    $("password").value="";saveSession(d);enter(d);
+    show("ok","Hello "+(d.employeeName||"staff")+".");
+  }catch(e){show("err",e.message);}
+};
+["username","password"].forEach(id=>$(id).addEventListener("keydown",
+  e=>{if(e.key==="Enter"){e.preventDefault();$("loginBtn").click();}}));
+$("logoutBtn").onclick=()=>logout(false);
+function refreshPage(){/* full reload: new code + new data, login kept */
+  const b=$("refreshBtn");if(b){b.disabled=true;b.textContent="↻ Refreshing…";}
+  const p=$("pullRefresh");if(p){p.textContent="↻ Refreshing…";p.classList.add("show");}
+  try{const on=document.querySelector(".view.on");
+    if(on)sessionStorage.setItem("bc_view",on.id.replace("v-",""));}catch(e){}
+  const u=new URL(location.href);u.searchParams.set("v",Date.now());
+  location.replace(u.toString());}
+$("refreshBtn").onclick=refreshPage;
+/* Pull down at the very top to refresh (Mike Dec 24). Only when logged
+   in, only from the top of the page, and never while typing/selecting. */
+(function(){
+  const ind=$("pullRefresh");let startY=null,startX=null,pulling=false,ready=false;
+  const atTop=()=>Math.max(window.scrollY||0,document.documentElement.scrollTop||0)<=0;
+  const loggedIn=()=>!$("app").classList.contains("hidden");
+  const reset=()=>{startY=null;startX=null;pulling=false;ready=false;
+    ind.classList.remove("show");ind.textContent="↓ Pull to refresh";};
+  document.addEventListener("touchstart",(e)=>{
+    if(!loggedIn()||!atTop()||e.touches.length!==1)return;
+    const t=e.target;
+    if(t.closest&&t.closest("input,textarea,select,[contenteditable='true']"))return;
+    startY=e.touches[0].clientY;startX=e.touches[0].clientX;pulling=false;ready=false;
+  },{passive:true});
+  document.addEventListener("touchmove",(e)=>{
+    if(startY===null||e.touches.length!==1)return;
+    const dy=e.touches[0].clientY-startY,dx=e.touches[0].clientX-startX;
+    if(dy<=0||Math.abs(dx)>Math.abs(dy)){if(pulling)reset();return;}
+    if(!atTop()){reset();return;}
+    pulling=true;ready=dy>=80;
+    ind.textContent=ready?"↻ Release to refresh":"↓ Pull to refresh";
+    ind.classList.add("show");
+    if(dy>12)e.preventDefault();
+  },{passive:false});
+  document.addEventListener("touchend",()=>{
+    const go=pulling&&ready;reset();if(go)refreshPage();
+  },{passive:true});
+  document.addEventListener("touchcancel",reset,{passive:true});
+})();
+$("showArchivedOrders").onchange=(e)=>{showArchivedOrders=e.target.checked;renderAll();};
+$("showArchivedBirths").onchange=(e)=>{showArchivedBirths=e.target.checked;renderAll();};
+$("showArchivedGroups").onchange=(e)=>{showArchivedGroups=e.target.checked;renderAll();};
+$("showArchivedPm").onchange=(e)=>{showArchivedPm=e.target.checked;renderAll();};
+$("showArchivedTexts").onchange=(e)=>{showArchivedTexts=e.target.checked;renderAll();};
+$("showArchivedPay").onchange=(e)=>{showArchivedPay=e.target.checked;renderAll();};
+/* ---------- load + counts ---------- */
+const singles=()=>DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived);
+const groupCanArchive=(g)=>moneyNum(g.collected)<=0||g.status==="completed";
+const groupPendingDeposit=(g)=>moneyNum(g.collected)>0&&g.status!=="completed";
+const groupShown=(g)=>showArchivedGroups||!g.archived||groupPendingDeposit(g);
+const openGroups=()=>DATA.groups.filter(g=>["open","completing","needs_staff"].includes(g.status)&&groupShown(g));
+const orderActionNeeded=(o)=>["manual_pending","needs_staff","refund_flagged","paid","fulfilling"].includes(o.status)||(o.status==="fulfilled"&&["manual_pending","failed"].includes(o.textStatus))||o.noteStatus==="failed";
+const birthWaiting=(r)=>!r.archived&&(r.status==="pending"||r.status==="needs_staff"||r.status==="announcement_approved"||r.couponStatus==="needs_staff"||r.friendStatus==="needs_staff"||(r.submittedBy==="friend"&&r.status!=="rejected"&&(!r.friendCode||!r.couponCode)));
+const tvYesOf=(r)=>!!r.tvPermission&&(r.submittedBy!=="friend"||!!r.parentYesTvAt);
+const waYesOf=(r)=>!!r.whatsappPermission&&(r.submittedBy!=="friend"||!!r.parentYesWhatsappAt);
+const tvStatusOf=(r)=>r.tvStatus&&r.tvStatus!=="none"?r.tvStatus:(tvYesOf(r)?"waiting":"none");
+const tvWaiting=(r)=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)==="waiting";
+const textWaiting=(o)=>o.status==="fulfilled"&&!o.archived&&
+  ["manual_pending","failed"].includes(o.textStatus);
+const stuck=(o)=>!o.archived&&o.paymentMethod!=="group"&&["needs_staff","paid"].includes(o.status);
+/* Appointment reminder joins Needs action on the day before (Mike
+   Dec 24; widened Dec 28 to match the Appointments reminder queue:
+   today or tomorrow), until marked sent or customer confirms.
+   Backend needsActionDue/reminderDue flag wins when present. */
+const apptNeedsAction=(a)=>{
+  if(!a||a.status!=="booked"||a.confirmed)return false;
+  if((a.reminderStatus||"pending")!=="pending")return false;
+  const t=new Date(a.startsAt).getTime();
+  if(isNaN(t)||t<=Date.now())return false;
+  if(a.reminderDue)return true;
+  const ny=(ms)=>new Date(ms).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
+  return ny(t)<=ny(Date.now()+24*3600e3);};
+function payTasks(){
+  const t=[];
+  for(const o of DATA.orders)if(o.status==="manual_pending"&&!o.archived)t.push({kind:"order",o});
+  for(const g of DATA.groups)if(!g.archived)for(const c of g.contributions||[])
+    if(c.status==="manual_pending")t.push({kind:"chip",g,c});
+  return t;
+}
+/* Mike Dec 28 2026: Show archived showed nothing after "Marked as
+   texted". Text sent sets textStatus manual_sent and does NOT archive;
+   archiving is blocked while a text is still pending, so the old
+   archived+pending filter could never match. History = sent texts
+   plus any archived fulfilled gift that had a text. */
+const textWaitingArchived=(o)=>o.status==="fulfilled"&&
+  (["manual_sent","sent"].includes(o.textStatus)||
+   (!!o.archived&&["manual_pending","failed","pending"].includes(o.textStatus)));
+function payTasksArchived(){
+  const t=[];
+  for(const o of DATA.orders)if(o.status==="manual_pending"&&o.archived)t.push({kind:"order",o});
+  for(const g of DATA.groups)if(g.archived)for(const c of g.contributions||[])
+    if(c.status==="manual_pending")t.push({kind:"chip",g,c});
+  return t;
+}
+function counts(){
+  const pay=payTasks().length,birth=DATA.births.filter(birthWaiting).length,
+    texts=DATA.orders.filter(textWaiting).length,
+    orders=singles().filter(o=>o.status==="manual_pending"||stuck(o)).length,
+    groups=openGroups().length,tv=DATA.births.filter(tvWaiting).length,
+    pm=DATA.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).length,
+    appt=(DATA.appointments||[]).filter(apptNeedsAction).length,
+    needs=pay+birth+texts+DATA.orders.filter(stuck).length+groups+tv+pm+appt;
+  return {needs,orders,groups,birth,texts,pay,tv,pm,appt};
+}
+async function loadAll(){
+  const jobs=[["orders",api("staff-search",{query:"",status:"",showArchived:false})],
+    ["archivedOrders",api("staff-search",{query:"",status:"",archivedOnly:true})],
+    ["groups",api("staff-groups",{showArchived:true})],
+    ["births",api("staff-birth-list",{mode:"live"})],
+    ["registries",api("staff-registries",{query:""})],
+    ["priceMatch",api("staff-price-match-list",{})],
+    ["appointments",apptApi("staff-list",{from:new Date(Date.now()-3600e3).toISOString(),to:new Date(Date.now()+2*86400e3).toISOString()})],
+    ["tvBoard",fetch("https://raw.githubusercontent.com/Mystrollers/baby-central-tv/main/index.html").then(r=>r.text())],
+    ["tvEdits",api("tv-babies",{})]];
+  const res=await Promise.allSettled(jobs.map(j=>j[1]));
+  const errs=[];
+  res.forEach((r,i)=>{
+    if(r.status==="fulfilled"){
+      const k=jobs[i][0],d=r.value;
+      if(k==="orders")DATA.orders=d.orders||[];
+      if(k==="archivedOrders"){const seen=new Set(DATA.orders.map(o=>o.id));
+        DATA.orders=DATA.orders.concat((d.orders||[]).filter(o=>!seen.has(o.id)))
+          .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));}
+      if(k==="groups")DATA.groups=d.groups||[];
+      if(k==="births")DATA.births=d.announcements||[];
+      if(k==="registries"){DATA.registries=d.registries||[];DATA.regStats=d.stats||null;}
+      if(k==="priceMatch")DATA.priceMatch=d.requests||[];
+      if(k==="appointments")DATA.appointments=d.appointments||[];
+      if(k==="tvEdits")DATA.tvEdits=d.edits||[];
+      if(k==="tvBoard"){DATA.tvBoard=[];
+        const re=/\{names:"((?:[^"\\]|\\.)*)",label:"((?:[^"\\]|\\.)*)",date:"[^"]*",iso:"([^"]*)",boy:(true|false)/g;
+        let mm;while((mm=re.exec(String(d))))DATA.tvBoard.push({
+          names:mm[1].replace(/\\"/g,'"'),label:mm[2].replace(/\\'/g,"'"),
+          iso:mm[3],boy:mm[4]==="true"});}
+    }else{const lbl={orders:"Gift orders",archivedOrders:"Archived gifts",groups:"Group gifts",births:"Birth approvals",registries:"Gift Registry",priceMatch:"Price Match",appointments:"Appointment reminders"}[jobs[i][0]]||jobs[i][0];errs.push(lbl+": "+(r.reason&&r.reason.message||"load failed"));}
+  });
+  if(errs.some(m=>/expired|Log in/i.test(m))){logout(true);return;}
+  if(errs.length)show("err","Some boxes did not load: "+errs.join(" · "));
+  renderAll();
+}
+/* ---------- cards ---------- */
+function badgeFor(o){
+  const map={fulfilled:["DEPOSITED ✓","b-ok"],needs_staff:["NEEDS STAFF","b-need"],
+    manual_pending:["CHECK PAYMENT, THEN TAP","b-need"],paid:["PAID — ADDING","b-wait"],
+    pending_payment:["NOT PAID YET","b-wait"],refund_flagged:["REFUND / DISPUTE","b-need"],
+    cancelled:["CANCELLED","b-need"]};
+  const m=map[o.status]||[String(o.status||"").toUpperCase(),"b-info"];
+  return '<span class="badge '+m[1]+'">'+esc(m[0])+"</span>";
+}
+const payLine=(method,amount,fee)=>method==="venmo"
+  ?"Venmo — look for "+amount+" at @babycentral (incl. "+fee+" fee)"
+  :method==="zelle"?"Zelle — look for "+amount+" (info@babycentralny.com)"
+  :method==="group"?"Group gift":"Card / Stripe";
+function copyBtn(label,text,okMsg){
+  return '<button class="btn white" data-copy="'+esc(text)+'" data-ok="'+esc(okMsg||"Copied.")+'">'+esc(label)+"</button>";
+}
+
+/* Gift image = same card customer saw in live preview (Mike Dec 25).
+   Staff copy it as a PNG and paste it into the text, with Copy message. */
+let giftLogoPromise=null;
+function giftLogo(){if(!giftLogoPromise)giftLogoPromise=new Promise(res=>{
+  const img=new Image();img.onload=()=>res(img);img.onerror=()=>res(null);img.src="logo.png";});
+  return giftLogoPromise;}
+function wrapLines(ctx,text,maxW,maxLines){
+  const words=String(text||"").split(/\s+/).filter(Boolean),lines=[];let line="";
+  for(const w of words){const t=line?line+" "+w:w;
+    if(ctx.measureText(t).width<=maxW||!line)line=t;
+    else{lines.push(line);line=w;if(lines.length===maxLines)break;}}
+  if(line&&lines.length<maxLines)lines.push(line);
+  if(lines.length===maxLines&&words.join(" ").length>lines.join(" ").length)
+    lines[maxLines-1]=lines[maxLines-1].replace(/\s*\S*$/,"")+"…";
+  return lines;}
+function fitFont(ctx,text,weight,size,family,maxW){
+  let px=size;ctx.font=weight+" "+px+"px "+family;
+  while(px>24&&ctx.measureText(text).width>maxW){px-=4;ctx.font=weight+" "+px+"px "+family;}
+  return px;}
+async function drawGiftImage(canvas,o){
+  const W=1080,H=920;canvas.width=W;canvas.height=H;
+  const x=canvas.getContext("2d"),serif='Georgia,"Times New Roman",serif';
+  const rr=(a,b,w,h,r)=>{x.beginPath();x.moveTo(a+r,b);x.arcTo(a+w,b,a+w,b+h,r);
+    x.arcTo(a+w,b+h,a,b+h,r);x.arcTo(a,b+h,a,b,r);x.arcTo(a,b,a+w,b,r);x.closePath();};
+  x.fillStyle="#fdeef4";x.fillRect(0,0,W,H);
+  x.shadowColor="rgba(0,0,0,.10)";x.shadowBlur=28;x.shadowOffsetY=10;
+  x.fillStyle="#fff";rr(48,48,W-96,H-96,44);x.fill();x.shadowBlur=0;x.shadowOffsetY=0;
+  const cols=["#f06ba8","#5aa9e6","#f7c948","#57d9a3"],sx=104,sw=W-208;
+  cols.forEach((c,i)=>{x.fillStyle=c;x.fillRect(sx+i*sw/4,104,sw/4,18);});
+  const logo=await giftLogo();
+  if(logo)x.drawImage(logo,104,156,330,330*logo.height/logo.width);
+  x.fillStyle="#666";x.font="700 27px Arial";x.textAlign="right";
+  x.fillText("B R O O K L Y N",W-104,196);x.textAlign="left";
+  x.fillStyle="#222";x.font="400 72px "+serif;x.fillText("Gift Certificate",104,372);
+  const amt=String(o.amount||"").replace(/\.00$/,"");
+  x.fillStyle="#d81b73";fitFont(x,amt,"700",112,serif,sw);x.fillText(amt,104,486);
+  const row=(label,val,y)=>{x.strokeStyle="#ddd";x.lineWidth=2;
+    x.beginPath();x.moveTo(104,y+34);x.lineTo(W-104,y+34);x.stroke();
+    x.fillStyle="#777";x.font="700 26px Arial";x.fillText(label,104,y);
+    x.fillStyle="#222";fitFont(x,val,"700",44,serif,sw-110);x.fillText(val,214,y);};
+  row("TO",String(o.recipientName||""),566);
+  x.fillStyle="#444";x.font="400 40px "+serif;
+  wrapLines(x,o.message||"",sw,2).forEach((ln,i)=>x.fillText(ln,104,664+i*50));
+  row("FROM",String(o.fromName||o.buyerName||""),790);
+  x.fillStyle="#777";x.font="700 24px Arial";x.fillText("NO EXPIRATION",104,862);
+  x.textAlign="right";x.fillText("NO FEES",W-104,862);x.textAlign="left";
+  return canvas;}
+async function copyGiftImage(o,btn){
+  const old=btn.textContent;btn.disabled=true;btn.textContent="Making image…";
   try{
-    const d=await api('staff-confirm-purchased',{
-      quoteNumber:document.getElementById('q').value,
-      employeeId:employeeId||undefined,
-      pin:document.getElementById('pin').value});
-    if(d.needName){showChoices(d.choices||[]);msg.textContent=d.message||'Tap your name to continue.';return}
-    msg.textContent=(d.already?'Already marked purchased. Nothing changed.'
-      :'Done — gifts marked purchased on the registry.')
-      +(d.employeeName?' Confirmed by '+d.employeeName+'.':'');
-    employeeId='';document.getElementById('staff').innerHTML='';
-  }catch(e){msg.textContent=e.message||'Could not reach the system. Check the connection and try again.'}
-  if(!document.getElementById('staff').innerHTML)document.getElementById('pin').value='';
+    const blobP=(async()=>{const c=document.createElement("canvas");
+      await drawGiftImage(c,o);
+      return await new Promise(r=>c.toBlob(r,"image/png"));})();
+    if(navigator.clipboard&&window.ClipboardItem){
+      await navigator.clipboard.write([new ClipboardItem({"image/png":blobP})]);
+      btn.textContent="Image copied ✓";
+      show("ok","Gift image copied. Paste it into the text to "+o.recipientName+
+        ", then tap Copy message and paste that too.",true);
+    }else{
+      saveGiftBlob(await blobP,o);
+      btn.textContent="Image downloaded ✓";
+      show("ok","This browser cannot copy images, so the gift image was downloaded. In Ikeono tap attach / paperclip and pick it from Downloads.",true);
+    }
+  }catch(e){
+    try{saveGiftBlob(await giftImageBlob(o),o);btn.textContent="Image downloaded ✓";
+      show("ok","Copy did not work here, so the gift image was downloaded instead. In Ikeono tap attach / paperclip and pick it from Downloads, then Copy message.",true);
+    }catch(e2){show("err","Could not copy or download the gift image. Right-click (or long-press) the picture above and Save image, then attach it in Ikeono.");}}
+  setTimeout(()=>{btn.disabled=false;btn.textContent=old;},2500);}
+function paintGiftPreviews(){
+  document.querySelectorAll("img[data-gift-preview]").forEach(async img=>{
+    const o=DATA.orders.find(v=>String(v.id)===img.dataset.giftPreview);
+    if(!o||img.src)return;
+    const c=document.createElement("canvas");await drawGiftImage(c,o);
+    img.src=c.toDataURL("image/png");});}
+async function giftImageBlob(o){
+  const c=document.createElement("canvas");await drawGiftImage(c,o);
+  return await new Promise(r=>c.toBlob(r,"image/png"));}
+function saveGiftBlob(blob,o){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="baby-central-gift-"+(o.code||"certificate")+".png";
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+async function downloadGiftImage(o,btn){
+  const old=btn.textContent;btn.disabled=true;btn.textContent="Making image…";
+  try{saveGiftBlob(await giftImageBlob(o),o);btn.textContent="Image downloaded ✓";
+    show("ok","Gift image downloaded. In Ikeono, tap the attach / paperclip button and pick baby-central-gift-"+(o.code||"certificate")+".png from Downloads. Then tap Copy message and paste that too.",true);
+  }catch(e){show("err","Could not make the gift image. Right-click (or long-press) the picture above and Save image, then attach it in Ikeono.");}
+  setTimeout(()=>{btn.disabled=false;btn.textContent=old;},2500);}
+function enteredLine(x){
+  if(x&&(x.enteredInStore||String(x.enteredLabel||"").indexOf("Entered in Baby Central POS")===0))
+    return '<span class="pos-badge">Entered in Baby Central POS</span> · '+esc(x.enteredLocation||"Brooklyn, NY");
+  return x&&x.enteredLabel?esc(x.enteredLabel):"IP: not recorded";
+}
+function orderCard(o,opts){
+  let h='<div class="card"><div class="row1"><span class="name">🎁 '+esc(o.recipientName)+
+    '</span><span class="amt">'+esc(o.amount)+'</span></div>'+
+    '<div class="meta">From: '+esc(o.fromName||o.buyerName)+' · '+esc(o.code)+' · '+esc(when(o.createdAt))+
+    '<br>'+esc(payLine(o.paymentMethod,o.paymentAmount,o.fee))+
+    '<br>Recipient cell '+esc(o.recipientPhone)+' · note: '+esc(o.noteStatus)+' · text: '+esc(o.textStatus)+
+    '<br><b>Buyer (who did the gift): '+esc(o.buyerName||o.fromName||"")+' · Buyer cell '+esc(o.buyerPhone||"not recorded")+'</b>'+
+    '<br>'+enteredLine(o)+
+    (o.message?'<br>Message: '+esc(o.message):"")+
+    (o.archived?'<br>Archived'+(o.archivedBy?" by "+esc(o.archivedBy):"")+
+      (o.archivedAt?" · "+esc(when(o.archivedAt)):""):"")+"</div>"+badgeFor(o)+
+    (o.archived?' <span class="badge b-info">ARCHIVED</span>':"");
+  const shownError=["sent","manual_sent"].includes(o.textStatus)
+    ?String(o.error||"").split("Text waiting in staff queue (manual provider).").join(" ").trim():o.error;
+  if(shownError)h+='<div class="note r">'+esc(shownError)+"</div>";
+  const showText=textWaiting(o)||!!(opts&&opts.textHistory);
+  if(showText)
+    h+='<img class="giftPreview" data-gift-preview="'+esc(o.id)+
+      '" alt="Gift certificate image">'+
+      '<div class="giftPreviewNote">Same picture as the customer preview. <b>For Ikeono:</b> tap <b>Download gift image</b>, then in Ikeono tap the attach / paperclip button and pick the downloaded picture. Then Copy message and paste that too. (Copy gift image + paste also works where paste is accepted.)</div>';
+  if(o.textPreview&&showText)
+    h+='<textarea rows="4" readonly>'+esc(o.textPreview)+"</textarea>";
+  const a=[];
+  if(o.status==="manual_pending"&&!o.archived){
+    a.push('<button class="btn green" data-act="staff-confirm-manual" data-id="'+esc(o.id)+
+      '" data-confirm="Did you SEE the '+esc(o.paymentAmount)+" "+esc(o.paymentMethod)+
+      " payment for "+esc(o.code)+'? Tap OK only if yes. Money will be added now.">Payment Seen ✓</button>');
+    a.push('<button class="btn white" data-act="staff-manual-not-seen" data-id="'+esc(o.id)+'">Not seen</button>');
+  }
+  if(showText){
+    if(o.recipientPhone)a.push(copyBtn("Copy recipient cell",o.recipientPhone,"Recipient cell copied: "+o.recipientPhone));
+    a.push('<button class="btn pinkb" data-gift-download="'+esc(o.id)+'">Download gift image</button>');
+    a.push('<button class="btn pinkb" data-gift-image="'+esc(o.id)+'">Copy gift image</button>');
+    if(o.textPreview)a.push(copyBtn("Copy message",o.textPreview,"Message copied. Paste it and send to "+o.recipientName+"."));
+    if(textWaiting(o))a.push('<button class="btn pinkb" data-act="staff-mark-text-sent" data-id="'+esc(o.id)+'">Text sent ✓</button>');
+  }
+  if(stuck(o))
+    a.push('<button class="btn pinkb" data-act="staff-retry" data-id="'+esc(o.id)+
+      '" data-confirm="Add '+esc(o.amount)+" to "+esc(o.recipientName)+'\'s account now?">Retry adding money</button>');
+  if(!o.archived&&["pending_payment","manual_pending"].includes(o.status)&&o.paymentMethod!=="group")
+    a.push('<button class="btn redb" data-act="staff-cancel-order" data-id="'+esc(o.id)+
+      '" data-giftcode="'+esc(o.code)+'">Cancel gift</button>');
+  if(o.archived)
+    a.push('<button class="btn green" data-act="staff-unarchive" data-id="'+esc(o.id)+'">Unarchive — bring back</button>');
+  else
+    a.push('<button class="btn grey" data-act="staff-archive" data-id="'+esc(o.id)+
+      '" data-confirm="Archive this gift ('+esc(o.code)+')? It will be hidden unless Show archived is on. '+
+      'Money, note and text do not change. If it still needs staff action, it stays on the list.">Archive</button>');
+  if(o.recipientPhone&&!showText)a.push(copyBtn("Copy recipient cell",o.recipientPhone,"Recipient cell copied: "+o.recipientPhone));
+  if(o.buyerPhone)a.push(copyBtn("Copy buyer cell",o.buyerPhone,"Buyer cell copied: "+o.buyerPhone));
+  if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
+  return h+"</div>";
+}
+function groupCard(g){
+  const pct=moneyNum(g.goal)>0?Math.min(100,Math.round(moneyNum(g.collected)/moneyNum(g.goal)*100)):0;
+  let h='<div class="card"><div class="row1"><span class="name">👥 '+esc(g.recipientName)+
+    '</span><span class="amt">'+esc(g.collected)+" / "+esc(g.goal)+'</span></div>'+
+    '<div class="progress"><i style="width:'+pct+'%"></i></div>'+
+    '<div class="meta">'+esc(g.title)+' · '+esc(g.code)+
+    '<br>Organizer (who started group) '+esc(g.organizerName)+' · Organizer cell '+esc(g.organizerPhone)+
+    '<br>'+enteredLine(g)+
+    (g.deadlineAt?'<br>Finish by '+esc(fmtDate(g.deadlineAt)):"")+"</div>"+
+    (g.status==="completed"?'<span class="badge b-ok">DONE — DEPOSITED ✓</span>'
+      :g.status==="open"?'<span class="badge b-wait">OPEN — NOT DEPOSITED YET</span>'
+      :'<span class="badge b-info">'+esc(String(g.status).toUpperCase())+"</span>")+(g.archived?' <span class="badge b-info">ARCHIVED</span>':"");
+  if(g.error)h+='<div class="note r">'+esc(g.error)+"</div>";
+  for(const c of g.contributions||[]){
+    h+='<div class="meta" style="border-left:6px solid #f3d7e4;padding-left:10px;margin-top:10px"><b>'+
+      esc(c.amount)+"</b> from <b>"+esc(c.name)+"</b> · "+esc(c.code)+" · Contributor cell "+esc(c.phone)+
+      "<br>"+esc(payLine(c.paymentMethod,c.paymentAmount,c.fee))+
+      "<br>"+enteredLine(c)+
+      (c.confirmedBy?" · confirmed by "+esc(c.confirmedBy):"")+"</div>"+badgeFor(c);
+    if(c.status==="manual_pending"&&!g.archived){
+      h+='<div class="actions">'+
+        '<button class="btn green" data-act="staff-group-confirm" data-cid="'+esc(c.id)+
+        '" data-confirm="Did you SEE the '+esc(c.paymentAmount)+" "+esc(c.paymentMethod)+
+        " payment for "+esc(c.code)+'? Tap OK only if yes. It will count toward the group.">Payment Seen ✓</button>'+
+        '<button class="btn white" data-act="staff-group-not-seen" data-cid="'+esc(c.id)+'">Not seen</button>'+
+        '<button class="btn grey" data-act="staff-group-cancel" data-cid="'+esc(c.id)+
+        '" data-confirm="Cancel this chip-in? Use only if the payment never came.">Cancel chip-in</button></div>';
+    }
+  }
+  const a=[copyBtn("Copy group link","https://gift.mystrollers.com/group.html?v=20261223done&g="+g.code,"Group link copied.")];
+  if(g.status==="open"&&!g.archived)
+    a.push('<button class="btn pinkb" data-close="'+esc(g.id)+'" data-collected="'+esc(g.collected)+
+      '" data-name="'+esc(g.recipientName)+'">Close — deposit '+esc(g.collected)+"</button>");
+  if(g.archived)
+    a.push('<button class="btn green" data-act="staff-group-unarchive" data-gid="'+esc(g.id)+'">Unarchive — show group</button>');
+  else if(groupCanArchive(g))
+    a.push('<button class="btn grey" data-act="staff-group-archive" data-gid="'+esc(g.id)+
+      '" data-confirm="Archive this group? It will be hidden unless Show archived is on, and it cannot take chip-ins until unarchived.">Archive</button>');
+  else
+    a.push('<button class="btn grey" disabled title="Pending deposit — cannot archive">Pending deposit — cannot archive</button>');
+  h+='<div class="actions">'+a.join("")+"</div></div>";
+  return h;
+}
+function birthCard(r){
+  const friend=r.submittedBy==="friend";
+  const amt=String(r.kind||"").indexOf("twins")===0?"$20":"$10";
+  const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
+  const friendDone=friend&&r.friendStatus==="active", parentsDone=r.couponStatus==="active";
+  const badge=r.status==="rejected"?'<span class="badge b-need">REJECTED</span>'
+    :friend&&friendDone&&parentsDone?'<span class="badge b-ok">FRIEND $5 + PARENTS '+amt+' READY ✓</span>'
+    :friend&&friendDone?'<span class="badge b-wait">FRIEND $5 READY — CALL PARENTS, THEN APPROVE '+amt+'</span>'
+    :friend&&parentsDone?'<span class="badge b-wait">PARENTS '+amt+' READY — FRIEND $5 WAITING</span>'
+    :friend?'<span class="badge b-need">FRIEND POSTED — APPROVE FRIEND $5 + CALL PARENTS</span>'
+    :r.status==="needs_staff"||r.couponStatus==="needs_staff"?'<span class="badge b-need">HELD — CHECK NAME/CELL</span>'
+    :r.status==="manual"?'<span class="badge b-info">ADDED BY STAFF — NO GIFT CARD</span>'
+    :r.status==="approved"?'<span class="badge b-ok">APPROVED — CARD READY ✓</span>'
+    :'<span class="badge b-wait">WAITING FOR APPROVE</span>';
+  let h='<div class="card"><div class="row1"><span class="name">👶 '+esc(r.parentName)+
+    '</span><span class="amt">'+(friend?"$5 + "+amt:amt)+'</span></div>'+
+    '<div class="meta">Baby '+kindLabel+
+    (r.babyName?" "+esc(r.babyName):"")+' · born '+esc(fmtDate(r.birthDate))+
+    (friend?' · parents cell '+(r.cell?esc(r.cell):"not given"):' · cell '+esc(r.cell||("…"+r.cellLast4)))+
+    (friend?'<br>👋 Friend: <b>'+esc(r.submitterName||"")+'</b> · friend cell '+esc(r.submitterCell||"")+
+      '<br>Friend gets <b>$5 thank-you</b>. Parents get <b>'+amt+'</b> after you call them to confirm. TV / WhatsApp permission NOT valid — call parents before posting.'
+      :r.submittedBy==="staff"?'<br>Added by staff (manual entry)'
+      :'<br>“I am the parent”: '+(r.parentConfirm?"YES ✓":"NO"))+
+    ' · Babies TV: '+(tvYesOf(r)?("YES"+(r.parentYesTvAt?" (parent said YES)":"")+" — "+({waiting:"WAITING for staff",on:"ON TV ✓",hidden:"HIDDEN"}[tvStatusOf(r)]||"WAITING")):"No")+
+    ' · WhatsApp Channel: '+(waYesOf(r)?("YES"+(r.parentYesWhatsappAt?" (parent said YES)":"")):"No")+(r.archived?'<br>Archived'+(r.archivedBy?" by "+esc(r.archivedBy):"")+"</div>"+badge+' <span class="badge b-info">ARCHIVED</span>':"</div>"+badge);
+  if(friend&&!friendDone)h+='<div class="note y">'+(r.friendMatchStatus==="created"?"New customer added to Lightspeed ✓ (friend)":"New customer will be added to Lightspeed if the friend cell is not there.")+"</div>";
+  if(!parentsDone&&r.status!=="rejected")h+='<div class="note y">'+(r.matchStatus==="created"?"New customer added to Lightspeed ✓ (parents)":"New customer will be added to Lightspeed if the parents cell is not there.")+"</div>";
+  if(r.duplicateWarning)h+='<div class="note y">⚠ '+esc(fmtDatesInText(r.duplicateWarning))+"</div>";
+  if(r.friendError)h+='<div class="note r">'+esc(r.friendError)+"</div>";
+  if(r.error)h+='<div class="note r">'+esc(r.error)+"</div>";
+  if(birthWaiting(r)){
+    const a=[];
+    if(friend&&!friendDone)
+      a.push('<button class="btn green" data-act="staff-birth-approve" data-code="'+esc(r.code)+
+        '" data-target="friend" data-confirm="Approve $5 thank-you gift card for friend '+
+        esc(r.submitterName||"")+'? New customer will be added to Lightspeed if the friend cell is not there. This makes a REAL $5 gift card in Lightspeed.">'+
+        (r.friendStatus==="needs_staff"?"Retry friend $5 gift card":"Approve friend $5 ✓")+'</button>');
+    if(!parentsDone)
+      a.push('<button class="btn green" data-act="staff-birth-approve" data-code="'+esc(r.code)+
+        '" data-target="parents" data-cell="'+esc(r.cell||"")+
+        '" data-confirm="'+(friend?"Did you CALL the parents and confirm? Approve "+amt+" BABY gift card for the parents? This makes a REAL gift card in Lightspeed."
+          :"Approve "+amt+" BABY gift card for "+esc(r.parentName)+'? New customer will be added to Lightspeed if the parents cell is not there. This makes a REAL gift card in Lightspeed.')+'">'+
+        (r.couponStatus==="needs_staff"?"Retry parents gift card"
+          :friend?"Parents confirmed — approve "+amt+" ✓":"Approve "+amt+" ✓")+'</button>');
+    if(!r.couponCode&&!r.friendCode)
+      a.push('<button class="btn white" data-reject="'+esc(r.code)+'">Reject</button>');
+    if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
+  }
+  if(r.friendCode){
+    h+='<div class="note g"><span class="coupon">'+esc(r.friendCode)+"</span><br>"+
+      esc(r.friendGift||"$5")+" friend thank-you gift card · purchase $100 or more · expires "+
+      esc(fmtDate(r.friendExpiresAt))+" (staff rule)</div>";
+    if(friendDone){
+      const ff=String(r.submitterName||"").split(" ")[0];
+      const ftext="Thank you "+ff+"! 🎉 Your Baby Central $5 thank-you gift card code is "+
+        r.friendCode+". Use it like a gift card on a purchase of $100 or more, by "+
+        fmtDate(r.friendExpiresAt)+". Baby Central, 2436 McDonald Ave, 718-372-2229";
+      h+='<div class="actions">'+copyBtn("Copy text for friend",ftext,
+        "Text copied. Send it to "+(r.submitterCell||"the friend")+" by hand.")+"</div>";
+    }
+  }
+  if(r.couponCode){
+    h+='<div class="note g"><span class="coupon">'+esc(r.couponCode)+"</span><br>"+
+      esc(r.coupon||amt)+" gift card · purchase $100 or more · expires "+
+      esc(fmtDate(r.couponExpiresAt))+" (staff rule)</div>";
+    if(parentsDone){
+      const babyPhrase=({twins_boys:"twin boys",twins_girls:"twin girls",twins_boy_girl:"twin boy and girl",twins:"twins",girl:"baby girl",boy:"baby boy"}[r.kind]||"new baby")+(r.babyName?" "+r.babyName:"");
+      const askWa=friend&&!r.parentConfirm&&!waYesOf(r),askTv=friend&&!r.parentConfirm&&!tvYesOf(r);
+      const ask=askWa&&askTv?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel and on our in-store Babies TV? Just reply YES. 🩷"
+        :askWa?"\n\nCan we post your "+babyPhrase+" on our Baby Central Babies WhatsApp Channel? Just reply YES."
+        :askTv?"\n\nCan we post your "+babyPhrase+" on our in-store Babies TV? Just reply YES.":"";
+      const text="Congratulations "+r.parentName+"! 🎉 Your Baby Central welcome gift card code is "+
+        r.couponCode+" ("+(r.coupon||amt)+"). Use it like a gift card on a purchase of $100 or more, by "+fmtDate(r.couponExpiresAt)+"."+(ask?ask+"\n\n":" ")+"Baby Central, 2436 McDonald Ave, 718-372-2229";
+      const wa="🎉 Mazal tov "+r.parentName+" on your "+babyPhrase+
+        "! Welcome to the Baby Central family 🩷💙";
+      h+='<div class="actions">'+copyBtn("Copy text for parents",text,
+        "Text copied. Send it to "+(r.cell||"the parents")+" by hand.")+
+        (waYesOf(r)?copyBtn("Copy WhatsApp post",wa,
+          "WhatsApp post copied. Paste it in the Baby Central Babies Channel."):"")+"</div>";
+    }
+  }
+  if(friend&&!r.parentConfirm&&r.status!=="rejected"&&(!waYesOf(r)||!tvYesOf(r))){
+    const y=[];
+    if(!waYesOf(r))y.push('<button class="btn green" data-act="staff-birth-parent-yes" data-code="'+esc(r.code)+
+      '" data-channel="whatsapp" data-confirm="Parents said YES to WhatsApp? Tap OK only if the parents themselves said yes.">Parent said YES: WhatsApp ✓</button>');
+    if(!tvYesOf(r))y.push('<button class="btn green" data-act="staff-birth-parent-yes" data-code="'+esc(r.code)+
+      '" data-channel="tv" data-confirm="Parents said YES to Babies TV? Tap OK only if the parents themselves said yes. Baby goes to Babies TV Waiting.">Parent said YES: TV ✓</button>');
+    h+='<div class="actions">'+y.join("")+"</div>";
+  }
+  if(r.status==="rejected"&&r.rejectReason)
+    h+='<div class="meta">Reason: '+esc(r.rejectReason)+"</div>";
+  h+='<div class="actions"><button class="btn white" data-edit-toggle>✏️ Edit</button>'+(r.archived
+    ?'<button class="btn white" data-act="staff-birth-unarchive" data-code="'+esc(r.code)+'">Unarchive</button>'
+    :'<button class="btn grey" data-act="staff-birth-archive" data-code="'+esc(r.code)+
+      '" data-confirm="Archive this birth ('+esc(r.code)+')? It will be hidden unless Show archived is on. Gift cards and money do not change.">Archive</button>')+"</div>"+editFormHtml(r);
+  return h+"</div>";
+}
+
+/* Live list edit + manual entry (Mike Dec 25 2026): fix a live
+   announcement / TV baby, or add one by hand (no gift card). */
+const KIND_OPTS=[["boy","Boy 💙"],["girl","Girl 🩷"],["twins_boys","Twin boys 💙💙"],
+  ["twins_girls","Twin girls 🩷🩷"],["twins_boy_girl","Twin boy + girl 💙🩷"],["twins","Twins"]];
+const kindOpts=(sel)=>KIND_OPTS.map(([v,l])=>'<option value="'+v+'"'+(v===sel?" selected":"")+">"+l+"</option>").join("");
+function editFormHtml(r){
+  return '<div class="editform hidden"><div class="note y">Fix it here, then Save. '+
+    'Only check YES if the <b>parents</b> said yes. Gift cards and money do not change.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="e-parent" value="'+esc(r.parentName)+'">'+
+    '<label>Baby name (blank = not given yet)</label><input class="e-baby" value="'+esc(r.babyName||"")+'">'+
+    '<label>Boy / Girl / Twins</label><select class="e-kind">'+kindOpts(r.kind)+"</select>"+
+    '<label>Birth date</label><input class="e-date" type="date" value="'+esc(String(r.birthDate||"").slice(0,10))+'">'+
+    '<label>Parents\' cell (10 digits, or blank)</label><input class="e-cell" inputmode="tel" value="'+esc(r.cell||"")+'">'+
+    '<label class="check"><input type="checkbox" class="e-tv"'+(tvYesOf(r)?" checked":"")+'> Parents said YES to Babies TV</label>'+
+    '<label class="check"><input type="checkbox" class="e-wa"'+(waYesOf(r)?" checked":"")+'> Parents said YES to WhatsApp Channel</label>'+
+    '<div class="actions"><button class="btn green" data-edit-save="'+esc(r.code)+'">Save ✓</button>'+
+    '<button class="btn white" data-edit-toggle>Cancel</button></div></div>';
+}
+function manualFormHtml(){
+  return '<div class="actions"><button class="btn pinkb" data-manual-toggle>+ Add baby manually</button></div>'+
+    '<div class="editform manualform hidden"><div class="note y">Add a baby by hand, '+
+    'for example one that never came through the birth form. <b>No gift card is made.</b> '+
+    'Only check YES if the <b>parents</b> said yes.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="m-parent" placeholder="Like Louise and Irwin Savdie">'+
+    '<label>Baby name (blank = not given yet)</label><input class="m-baby" placeholder="Baby name">'+
+    '<label>Boy / Girl / Twins</label><select class="m-kind">'+kindOpts("boy")+"</select>"+
+    '<label>Birth date</label><input class="m-date" type="date">'+
+    '<label>Parents\' cell (10 digits, or blank)</label><input class="m-cell" inputmode="tel" placeholder="Parents cell">'+
+    '<label class="check"><input type="checkbox" class="m-tv"> Parents said YES to Babies TV</label>'+
+    '<label class="check"><input type="checkbox" class="m-wa"> Parents said YES to WhatsApp Channel</label>'+
+    '<label class="check"><input type="checkbox" class="m-show" checked> Show on TV now (needs TV YES)</label>'+
+    '<div class="actions"><button class="btn green" data-manual-save>Add baby ✓</button>'+
+    '<button class="btn white" data-manual-toggle>Cancel</button></div></div>';
+}
+const normN=(s)=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"");
+const GENDER_OPTS=[["Boy","Boy 💙"],["Girl","Girl 🩷"],["Twin Boys","Twin boys 💙💙"],
+  ["Twin Girls","Twin girls 🩷🩷"],["Twins Boy and Girl","Twin boy + girl 💙🩷"],["Twins","Twins"]];
+function boardBabies(){
+  const edits={};(DATA.tvEdits||[]).forEach(e=>{edits[normN(e.originalNames)+"|"+e.originalDate]=e;});
+  return (DATA.tvBoard||[]).map(b=>{
+    const gender=b.label&&b.label.indexOf("Twin Girls")===0?"Twin Girls"
+      :b.label&&b.label.indexOf("Twin Boys")===0?"Twin Boys"
+      :b.label&&b.label.indexOf("Twins! Boy")===0?"Twins Boy and Girl"
+      :b.label&&b.label.indexOf("Twins")===0?"Twins":b.boy?"Boy":"Girl";
+    const e=edits[normN(b.names)+"|"+(b.iso||"")];
+    return {origNames:b.names,origDate:b.iso||"",names:e?e.names:b.names,
+      gender:e?e.gender:gender,date:e?e.date:(b.iso||""),hidden:!!(e&&e.hidden),edited:!!e};
+  }).filter(x=>!x.hidden)
+    .sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,27);
+}
+function boardCard(x){
+  const gl={"Boy":"boy 💙","Girl":"girl 🩷","Twin Boys":"twin boys 💙💙",
+    "Twin Girls":"twin girls 🩷🩷","Twins Boy and Girl":"twin boy + girl 💙🩷","Twins":"twins"}[x.gender]||x.gender;
+  return '<div class="card"><div class="row1"><span class="name">📺 '+esc(x.names)+
+    '</span></div><div class="meta">Baby '+gl+' · born '+esc(fmtDate(x.date))+
+    ' · from Dimples list'+(x.edited?' · edited by staff ✓':"")+'</div>'+
+    '<span class="badge b-ok">ON TV ✓</span>'+
+    '<div class="actions"><button class="btn white" data-edit-toggle>✏️ Edit</button></div>'+
+    '<div class="editform hidden"><div class="note y">Fix the mistake, then Save. '+
+    'The TV picks it up within a minute.</div>'+
+    '<label>Parents\' names (with last name)</label><input class="b-names" value="'+esc(x.names)+'">'+
+    '<label>Boy / Girl / Twins</label><select class="b-gender">'+
+    GENDER_OPTS.map(([v,l])=>'<option value="'+v+'"'+(v===x.gender?" selected":"")+">"+l+"</option>").join("")+"</select>"+
+    '<label>Birth date</label><input class="b-date" type="date" value="'+esc(x.date)+'">'+
+    '<label class="check"><input type="checkbox" class="b-hide"> Hide from TV (mistake / should not show)</label>'+
+    '<div class="actions"><button class="btn green" data-board-save data-orig-names="'+esc(x.origNames)+
+    '" data-orig-date="'+esc(x.origDate)+'">Save ✓</button>'+
+    '<button class="btn white" data-edit-toggle>Cancel</button></div></div></div>';
+}
+function tvCard(r){
+  const st=tvStatusOf(r);
+  const kindLabel={twins_boys:"twin boys 💙💙",twins_girls:"twin girls 🩷🩷",twins_boy_girl:"twin boy + girl 💙🩷",twins:"twins",girl:"girl 🩷",boy:"boy 💙"}[r.kind]||esc(r.kind);
+  const badge=st==="on"?'<span class="badge b-ok">ON TV ✓</span>'
+    :st==="hidden"?'<span class="badge b-info">HIDDEN FROM TV</span>'
+    :'<span class="badge b-wait">WAITING — SHOW ON TV?</span>';
+  const a=[];
+  if(st!=="on")a.push('<button class="btn green" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="on" data-confirm="Show '+esc(r.parentName)+' on the store TV?">Show on TV ✓</button>');
+  if(st==="on")a.push('<button class="btn grey" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="hidden" data-confirm="Hide '+esc(r.parentName)+' from the store TV?">Hide from TV</button>');
+  if(st==="waiting")a.push('<button class="btn grey" data-act="staff-birth-tv" data-code="'+esc(r.code)+
+    '" data-tvstatus="hidden">Not now — hide</button>');
+  return '<div class="card"><div class="row1"><span class="name">📺 '+esc(r.parentName)+
+    '</span></div><div class="meta">Baby '+kindLabel+(r.babyName?" "+esc(r.babyName):"")+
+    ' · born '+esc(fmtDate(r.birthDate))+' · parents said YES to TV'+
+    ' · WhatsApp: '+(waYesOf(r)?"YES":"No")+(r.cell?' · cell '+esc(r.cell):"")+
+    (r.submittedBy==="staff"?' · added by staff':"")+'</div>'+badge+
+    '<div class="actions">'+a.join("")+
+    '<button class="btn white" data-edit-toggle>✏️ Edit</button></div>'+editFormHtml(r)+"</div>";
+}
+function pmCard(r){
+  const badge=r.status==="approved"?'<span class="badge b-ok">APPROVED ✓ '+esc(r.approvalCode||"")+" · "+esc(r.matchedPrice||"")+"</span>"
+    :r.status==="declined"?'<span class="badge b-need">DECLINED</span>'
+    :'<span class="badge b-wait">WAITING — CHECK THEIR LINK</span>';
+  let h='<div class="card"><div class="row1"><span class="name">🏷️ '+esc(r.product)+
+    '</span><span class="amt">'+esc(r.ourPrice)+" → "+esc(r.theirPrice)+"</span></div>"+
+    '<div class="meta">'+esc(r.customerName)+" · "+esc(r.customerCell)+" · "+esc(r.customerEmail)+
+    (r.variant&&!/^[*•·\-–—\s]+$/.test(r.variant)?"<br><b>Variant: "+esc(r.variant)+"</b>":"<br><b>Variant: not captured — check their link for the color</b>")+"<br>"+esc(r.code)+" · "+esc(when(r.createdAt))+
+    (r.theirStore?"<br>Other store: "+esc(r.theirStore):"")+
+    (r.note?"<br>Customer note: "+esc(r.note):"")+
+    (r.decidedBy?"<br>Decided by "+esc(r.decidedBy):"")+
+    (r.declineReason?"<br>Reason: "+esc(r.declineReason):"")+
+    (r.approvalCode?"<br>Discount code: "+esc(r.approvalCode)+(r.discount?" ("+esc(r.discount)+" off at checkout)":"")+(r.discountReady?(r.itemLocked?" ✓ ready, this product only":" ✓ ready"):" — NOT finished, tap Retry"):"")+
+    (r.archived?"<br>Archived":"")+"</div>"+badge;
+  const a=[];
+  if(r.theirLink)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.theirLink)+'">Open their price ↗</a>');
+  if(r.productUrl)a.push('<a class="btn white" target="_blank" rel="noopener" href="'+esc(r.productUrl)+'">Our product page ↗</a>');
+  if(a.length)h+='<div class="actions">'+a.join("")+"</div>";
+  if(r.status==="waiting"){
+    h+='<label>Decline reason (pick 1 of 12)</label><select id="pmReason-'+esc(r.id)+
+      '" style="width:100%;font-size:16px;padding:13px;border:2px solid #f3d7e4;border-radius:12px;background:#fff">'+
+      '<option value="">— pick a reason to decline —</option>'+
+      PM_REASONS.map((t,i)=>'<option value="'+(i+1)+'">'+(i+1)+". "+esc(t)+"</option>").join("")+"</select>"+
+      '<input id="pmNote-'+esc(r.id)+'" placeholder="Extra note to customer (optional)" style="margin-top:10px">'+
+      '<div class="actions">'+
+      '<button class="btn green" data-pm-approve="'+esc(r.id)+'" data-confirm="Approve price match? An item-only discount code for the difference is created automatically (only works on this product). Customer emails: enter it in the discount code box at checkout, pays '+esc(r.theirPrice)+'. Good 7 days.">Approve '+esc(r.theirPrice)+" ✓</button>"+
+      '<button class="btn pinkb" data-pm-decline="'+esc(r.id)+'">Decline</button></div>';
+  }else{
+    h+='<div class="actions">'+((r.status==="approved"&&!r.discountReady)
+      ?'<button class="btn green" data-act="staff-price-match-retry" data-pmid="'+esc(r.id)+'">Retry discount code</button>':"")+(r.archived
+      ?'<button class="btn white" data-act="staff-price-match-unarchive" data-pmid="'+esc(r.id)+'">Unarchive</button>'
+      :'<button class="btn grey" data-act="staff-price-match-archive" data-pmid="'+esc(r.id)+'">Archive</button>')+"</div>";
+  }
+  return h+"</div>";
+}
+function payCard(t){
+  if(t.kind==="order")return orderCard(t.o);
+  const g=t.g,c=t.c;
+  return '<div class="card"><div class="row1"><span class="name">💵 '+
+    esc(c.paymentMethod==="venmo"?"Venmo":"Zelle")+" — "+esc(c.name)+
+    '</span><span class="amt">'+esc(c.paymentAmount)+'</span></div>'+
+    '<div class="meta">Group gift for '+esc(g.recipientName)+' · memo code '+esc(c.code)+
+    "<br>"+esc(payLine(c.paymentMethod,c.paymentAmount,c.fee))+
+    (c.paymentMethod==="venmo"?"<br>Gift "+esc(c.amount)+" + fee. Deposit "+esc(c.amount)+" only.":"")+
+    '</div>'+(g.archived?'<span class="badge b-info">ARCHIVED</span>':'<span class="badge b-need">CHECK PAYMENT, THEN TAP</span>')+
+    (g.archived?'<div class="actions"><button class="btn green" data-act="staff-group-unarchive" data-gid="'+esc(g.id)+'">Unarchive — bring back</button></div></div>'
+    :'<div class="actions"><button class="btn green" data-act="staff-group-confirm" data-cid="'+esc(c.id)+
+    '" data-confirm="Did you SEE the '+esc(c.paymentAmount)+" "+esc(c.paymentMethod)+
+    " payment for "+esc(c.code)+'? Tap OK only if yes.">Payment Seen ✓</button>'+
+    '<button class="btn white" data-act="staff-group-not-seen" data-cid="'+esc(c.id)+'">Not seen</button></div></div>');
+}
+const empty=(t)=>'<div class="card" style="text-align:center;color:#2e9e62;font-weight:800">'+esc(t)+"</div>";
+/* ---------- appointment reminder card (Needs action) ---------- */
+function apptCard(a){
+  const phone=String(a.phone||"").replace(/\D/g,"");
+  const acts=[];
+  if(phone){
+    acts.push('<a class="btn green" href="sms:+1'+esc(phone)+'?&body='+
+      encodeURIComponent(a.reminderText||"")+'">📱 Text customer</a>');
+    if(a.reminderText)acts.push('<button class="btn white" data-copy="'+esc(a.reminderText)+
+      '" data-ok="Reminder text copied. Paste it in Ikeono.">Copy reminder text</button>');
+    acts.push('<button class="btn white" data-copy="'+esc(phone)+
+      '" data-ok="Phone number copied.">Copy phone #</button>');
+    acts.push('<button class="btn pinkb" data-appt-reminder="'+esc(a.id)+
+      '">Mark reminder sent ✓</button>');
+  }
+  acts.push('<a class="btn white" href="appointments-staff.html">Open Appointments</a>');
+  return '<div class="card"><div class="row1"><span class="name">📅 Appointment reminder — '+
+    esc(a.name)+'</span></div><div class="meta">'+esc(a.label||"Appointment")+
+    "<br>"+esc(a.when||when(a.startsAt))+
+    (phone?"<br>📱 Cell: <b>"+esc(phone.length===10?phone.slice(0,3)+"-"+phone.slice(3,6)+"-"+phone.slice(6):phone)+"</b>":"<br><b>NO PHONE ON FILE</b> — open Appointments and add the cell number.")+
+    (a.reminderText?"<br>Text to send: "+esc(a.reminderText):"")+
+    '</div><span class="badge b-need">'+(phone?"TEXT REMINDER DUE — DAY BEFORE":"NO PHONE ON FILE")+
+    '</span><div class="actions">'+acts.join("")+"</div></div>";
+}
+/* ---------- render ---------- */
+const nyDay=(v)=>v?new Intl.DateTimeFormat("en-CA",{timeZone:"America/New_York",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(v)):"";
+let todayDate="";
+function todayGift(){
+  const today=todayDate||nyDay(new Date());
+  const paid=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    ["paid","fulfilling","fulfilled","needs_staff"].includes(o.status)&&nyDay(o.paidAt||o.fulfilledAt)===today);
+  const pending=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    o.status==="manual_pending"&&nyDay(o.manualClaimedAt||o.createdAt)===today);
+  const refund=DATA.orders.filter(o=>o.paymentMethod!=="group"&&!o.archived&&
+    o.status==="refund_flagged"&&nyDay(o.paidAt)===today);
+  const sum=(rows)=>rows.reduce((t,o)=>t+moneyNum(o.amount),0);
+  const by=(m)=>paid.filter(o=>(o.paymentMethod||"stripe")===m);
+  return {today,paid,pending,refund,total:sum(paid),
+    card:by("stripe"),venmo:by("venmo"),zelle:by("zelle"),sum};
+}
+let todayUnlocked=false;
+function renderToday(){
+  if(!todayUnlocked){
+    $("todayList").innerHTML='<div class="card"><b>🔒 Admin only</b>'+
+      '<p class="meta">Enter the staff admin username and password to see today\'s gift total.</p>'+
+      '<label>Admin username</label><input id="todayAdminUser" autocomplete="username">'+
+      '<label>Admin password</label><input id="todayAdminPw" type="password" autocomplete="current-password">'+
+      '<button class="btn pinkb" id="todayAdminBtn" style="width:100%">Unlock</button>'+
+      '<p class="meta" id="todayAdminErr" style="color:#c0392b"></p></div>';
+    const unlock=async()=>{
+      const btn=$("todayAdminBtn");btn.disabled=true;btn.textContent="Checking…";
+      try{await api("staff-admin-verify",{username:$("todayAdminUser").value.trim(),
+        password:$("todayAdminPw").value});
+        $("todayAdminPw").value="";todayUnlocked=true;renderToday();}
+      catch(e){$("todayAdminPw").value="";btn.disabled=false;btn.textContent="Unlock";
+        $("todayAdminErr").textContent="❌ "+e.message;}};
+    $("todayAdminBtn").onclick=unlock;
+    $("todayAdminPw").addEventListener("keydown",e=>{if(e.key==="Enter")unlock();});
+    return;}
+  if(!todayDate)todayDate=nyDay(new Date());
+  const t=todayGift(),money=(n)=>"$"+n.toFixed(2).replace(/\.00$/,"");
+  const row=(label,rows)=>'<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+
+    money(t.sum(rows))+'</span></div><div class="meta">'+rows.length+' gift'+(rows.length===1?"":"s")+'</div></div>';
+  $("todayList").innerHTML=
+    '<div class="card"><label>Choose a day</label><input type="date" id="todayDatePick" value="'+esc(t.today)+'" max="'+esc(nyDay(new Date()))+'">'+
+    '<button class="btn" id="todayDateReset" style="width:100%">Back to today</button></div>'+
+    '<div class="card"><div class="top"><span><b>Paid — '+esc(t.today)+'</b></span><span class="amt">'+money(t.total)+'</span></div>'+
+    '<div class="meta">'+t.paid.length+' single gift'+(t.paid.length===1?"":"s")+' paid</div></div>'+
+    row("💳 Card",t.card)+row("Venmo",t.venmo)+row("Zelle",t.zelle)+
+    (t.pending.length?'<div class="note y">⏳ Not counted — waiting payment seen that day: '+t.pending.length+' · '+money(t.sum(t.pending))+'</div>':"")+
+    (t.refund.length?'<div class="note y">⚠️ Not counted — refund flagged that day: '+t.refund.length+' · '+money(t.sum(t.refund))+'</div>':"")+
+    '<div class="note">Group chip-ins are not in this total yet: staff data does not include each chip-in\'s paid date, so that day\'s chip-ins cannot be separated from older ones. Archived and cancelled gifts are excluded. Staff loads only the newest 50 single gifts, so an older day can be incomplete or show $0 if its gifts are no longer in that list.</div>';
+  $("todayDatePick").onchange=e=>{if(e.target.value){todayDate=e.target.value;renderToday();}};
+  $("todayDateReset").onclick=()=>{todayDate=nyDay(new Date());renderToday();};
+}
+function renderAll(){
+  const c=counts();
+  const box=(view,cls,ic,t,d,n)=>'<div class="box '+cls+'" onclick="go(\''+view+'\')">'+
+    (n===null?"":'<span class="count'+(n===0?" zero":"")+'">'+n+"</span>")+
+    '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></div>";
+  const linkBox=(href,cls,ic,t,d)=>'<a class="box '+cls+'" href="'+href+'">'+
+    '<div class="ic">'+ic+'</div><div class="t">'+t+'</div><div class="d">'+d+"</div></a>";
+  $("boxes").innerHTML=
+    box("needs","urgent","🔔","Needs action","Everything waiting for staff, in one list",c.needs)+
+    box("orders","pink","🎁","Gift orders","Single gifts sent to a friend",c.orders)+
+    box("groups","blue","👥","Group gifts","Friends chipping in together",c.groups)+
+    box("birth","mint","👶","Birth approvals","Approve $10 BABY gift card",c.birth)+
+    box("tv","blue","📺","Babies TV","Show birth babies on store TV",c.tv)+
+    box("texts","yel","💬","Text waiting","Text customer by hand, then tap Done",c.texts)+
+    box("pay","pink","💵","Payment seen","Check Zelle / Venmo arrived",c.pay)+
+    box("pricematch","yel","🏷️","Price Match","Found it cheaper? Approve or decline",c.pm)+
+    linkBox("po-labels-staff.html","yel","🏷️","Labels","With PO # or without — print hold labels")+linkBox("appointments-staff.html","blue","📅","Appointments","See, add, move or cancel appointments")+
+    box("today","mint","🧮","Today's gift total","Admin only — password needed",null)+
+    box("funnel","blue","📊","Gift funnel","Started vs completed — today / week",null)+
+    box("balance","blue","🔎","Check balance","Last name or phone number",null)+
+    box("registry","mint","🍼","Gift Registry","See registries, archive old ones",
+      DATA.regStats?DATA.regStats.registries:null)+
+    box("search","yel","🧾","Search","Find any gift, group or person",null);
+  $("navNeeds").textContent="Needs action"+(c.needs?" · "+c.needs:"");
+  $("needsTitle").textContent="🔔 Needs action ("+c.needs+")";
+  const needsHtml=[
+    ...(DATA.appointments||[]).filter(apptNeedsAction).map(apptCard),
+    ...payTasks().map(payCard),
+    ...DATA.births.filter(birthWaiting).map(birthCard),
+    ...DATA.births.filter(tvWaiting).map(tvCard),
+    ...DATA.orders.filter(textWaiting).map(orderCard),
+    ...DATA.orders.filter(stuck).map(orderCard),
+    ...DATA.priceMatch.filter(r=>r.status==="waiting"&&!r.archived).map(pmCard),
+    ...openGroups().map(groupCard)];
+  $("needsList").innerHTML=needsHtml.length?needsHtml.join(""):empty("All done ✓ Nothing waiting.");
+  const ord=DATA.orders.filter(o=>o.paymentMethod!=="group"&&(showArchivedOrders||!o.archived));
+  $("ordersList").innerHTML=ord.length?ord.map(orderCard).join("")
+    :empty(showArchivedOrders?"No gift orders found.":"No gift orders found. Archived gifts are hidden.");
+  const groupsShown=DATA.groups.filter(groupShown);
+  $("groupsList").innerHTML=groupsShown.length?groupsShown.map(groupCard).join(""):empty("No group gifts.");
+  const birthsShown=DATA.births.filter(r=>showArchivedBirths||!r.archived);
+  $("birthList").innerHTML=birthsShown.length?birthsShown.map(birthCard).join(""):empty(showArchivedBirths?"No birth announcements yet.":"No birth announcements. Archived births are hidden.");
+  document.querySelectorAll(".manualBirth").forEach(el=>{
+    if(!el.dataset.done){el.dataset.done="1";el.innerHTML=manualFormHtml();}});
+  const tvRows=DATA.births.filter(r=>!r.archived&&r.status!=="rejected"&&tvStatusOf(r)!=="none");
+  const tvSec=(t,rows)=>rows.length?'<div class="vtitle" style="font-size:19px">'+t+" ("+rows.length+")</div>"+rows.map(tvCard).join(""):"";
+  const liveTv=tvRows.filter(r=>tvStatusOf(r)==="on");
+  const boardLive=boardBabies().filter(x=>!liveTv.some(r=>normN(r.parentName)===normN(x.origNames)));
+  $("tvList").innerHTML=
+    '<div class="vtitle" style="font-size:19px">📺 Live on TV now ('+(liveTv.length+boardLive.length)+")</div>"+
+    '<div class="meta">Everything showing on the store TV (3 pages) — Dimples list + our babies. Tap ✏️ Edit on any baby to fix a mistake.</div>'+
+    (liveTv.length||boardLive.length?liveTv.map(tvCard).join("")+boardLive.map(boardCard).join("")
+      :empty("No babies live on TV yet. Tap Show on TV on a waiting baby, or add one manually above."))+
+    tvSec("⏳ Waiting",tvRows.filter(r=>tvStatusOf(r)==="waiting"))+
+    tvSec("🙈 Hidden",tvRows.filter(r=>tvStatusOf(r)==="hidden"));
+  const pmRows=DATA.priceMatch.filter(r=>showArchivedPm||!r.archived);
+  $("pmList").innerHTML=pmRows.length?pmRows.map(pmCard).join(""):empty("No price match requests.");
+  const tx=DATA.orders.filter(textWaiting);
+  const txA=showArchivedTexts?DATA.orders.filter(textWaitingArchived):[];
+  $("textsList").innerHTML=(tx.length?tx.map(o=>orderCard(o)).join(""):empty("No texts waiting ✓"))+
+    (txA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived / sent texts ('+txA.length+')</div>'+txA.map(o=>orderCard(o,{textHistory:true})).join("")
+      :showArchivedTexts?empty("No archived or sent texts."):" ");
+  const pay=payTasks();
+  const payA=showArchivedPay?payTasksArchived():[];
+  $("payList").innerHTML=(pay.length?pay.map(payCard).join(""):empty("No payments to check ✓"))+
+    (payA.length?'<div class="vtitle" style="font-size:19px">🗄 Archived ('+payA.length+')</div>'+payA.map(payCard).join("")
+      :showArchivedPay?empty("No archived payments."):" ");
+  renderToday();
+  const regs=DATA.registries.filter(r=>!r.archived);
+  $("registryList").innerHTML=regs.length?regs.map(r=>{
+    const pct=r.wantedQty?Math.round(100*r.purchasedQty/r.wantedQty):0;
+    return '<div class="card"><div class="row1"><span class="name">🍼 '+esc(r.parents)+
+      '</span><span class="amt">'+r.purchasedQty+" / "+r.wantedQty+'</span></div>'+
+      '<div class="progress"><i style="width:'+pct+'%"></i></div>'+
+      '<div class="meta">Due '+esc(fmtDate(r.dueDate))+" · code "+esc(r.code)+
+      " · "+r.neededQty+" still needed</div></div>";}).join("")
+    :empty("No registries found.");
+  paintGiftPreviews();
+}
+
+/* ---------- gift funnel (Mike Dec 28 2026) ---------- */
+let funnelRange="today",funnelData=null;
+const FUNNEL_LABELS=[["started","Started"],["searched","Searched"],
+  ["found","Found friend"],["send","Tapped Send"],["checkout","Checkout"],["paid","Paid ✓"]];
+async function loadFunnel(){
+  $("funnelList").innerHTML=empty("Loading…");
+  try{funnelData=await api("staff-funnel",{});renderFunnel();}
+  catch(e){$("funnelList").innerHTML='<div class="note y">⚠️ '+esc(e.message)+"</div>";}
+}
+function renderFunnel(){
+  if(!funnelData)return;
+  const c=funnelData[funnelRange]||{},started=c.started||0;
+  $("funnelTodayBtn").className="btn "+(funnelRange==="today"?"pinkb":"white");
+  $("funnelWeekBtn").className="btn "+(funnelRange==="week"?"pinkb":"white");
+  let prev=null,prevLabel="",biggest=null;
+  const rows=FUNNEL_LABELS.map(([k,label])=>{
+    const n=c[k]||0,pct=started?Math.round(100*n/started):0;
+    const drop=prev===null?null:prev-n;
+    if(drop!==null&&drop>0&&(!biggest||drop>biggest.drop))
+      biggest={drop,from:prevLabel,to:label};
+    prev=n;prevLabel=label;
+    return '<div class="card"><div class="top"><span>'+label+'</span><span class="amt">'+n+
+      '</span></div><div class="meta">'+pct+"% of started"+
+      (drop===null?"":drop>0?" · −"+drop+" people":drop<0?" · +"+(-drop):"")+"</div></div>";
+  }).join("");
+  const notDone=Math.max(0,started-(c.paid||0));
+  $("funnelList").innerHTML=rows+
+    '<div class="note">'+(funnelRange==="today"?"Today":"Last 7 days")+
+    " — Did not complete: <b>"+notDone+" of "+started+"</b>"+
+    (started?" ("+Math.round(100*notDone/started)+"%)":"")+
+    (biggest?". Biggest drop: "+biggest.from+" → "+biggest.to+" (−"+biggest.drop+" people).":".")+
+    "<br>Counts only — no names until an order is created.</div>";
+}
+function go(v){
+  document.querySelectorAll(".view").forEach(s=>s.classList.remove("on"));
+  $("v-"+v).classList.add("on");
+  document.querySelectorAll(".bottomnav button").forEach(b=>b.classList.remove("on"));
+  const n=$("nav-"+v);if(n)n.classList.add("on");
+  if(v==="funnel"){loadFunnel();
+    $("funnelTodayBtn").onclick=()=>{funnelRange="today";renderFunnel();};
+    $("funnelWeekBtn").onclick=()=>{funnelRange="week";renderFunnel();};
+    $("funnelRefreshBtn").onclick=loadFunnel;}
+  window.scrollTo(0,0);
+}
+/* ---------- actions (same backend as staff.html) ---------- */
+async function runAction(action,body,btn){
+  if(btn){btn.disabled=true;btn.dataset.label=btn.textContent;btn.textContent="Working… please wait";}
+  try{const d=await api(action,body);
+    if(action==="staff-birth-archive"||action==="staff-birth-unarchive"){
+      const want=action==="staff-birth-archive";
+      if(!d.announcement||!!d.announcement.archived!==want)
+        throw new Error("Archive did not save. Refresh the page and try again.");
+      const r=DATA.births.find(x=>x.code===body.code);
+      if(r){r.archived=want;r.archivedBy=d.announcement.archivedBy;r.archivedAt=d.announcement.archivedAt;}
+      if(want){showArchivedBirths=false;const cb=$("showArchivedBirths");if(cb)cb.checked=false;}
+      renderAll();
+    }
+    show("ok",d.message||"Done ✓");await loadAll();return true;}
+  catch(e){show("err",e.message);
+    if(btn){btn.disabled=false;btn.textContent=btn.dataset.label||"Try again";}
+    if(/expired|Log in/i.test(e.message))logout(true);
+    return false;}
+}
+document.addEventListener("click",async(e)=>{
+  const eTog=e.target.closest("[data-edit-toggle]");
+  if(eTog){const f=eTog.closest(".card").querySelector(".editform");
+    if(f)f.classList.toggle("hidden");return;}
+  const eSave=e.target.closest("[data-edit-save]");
+  if(eSave){const f=eSave.closest(".editform"),q=(c)=>f.querySelector(c);
+    runAction("staff-birth-edit",{code:eSave.dataset.editSave,
+      parentName:q(".e-parent").value.trim(),babyName:q(".e-baby").value.trim(),
+      kind:q(".e-kind").value,birthDate:q(".e-date").value,
+      cell:q(".e-cell").value.replace(/\D/g,""),
+      tvPermission:q(".e-tv").checked,whatsappPermission:q(".e-wa").checked},eSave);return;}
+  const bSave=e.target.closest("[data-board-save]");
+  if(bSave){const f=bSave.closest(".editform"),q=(c)=>f.querySelector(c);
+    runAction("staff-tv-board-edit",{originalNames:bSave.dataset.origNames,
+      originalDate:bSave.dataset.origDate,names:q(".b-names").value.trim(),
+      gender:q(".b-gender").value,date:q(".b-date").value,
+      hidden:q(".b-hide").checked},bSave);return;}
+  const mTog=e.target.closest("[data-manual-toggle]");
+  if(mTog){const f=mTog.closest(".manualBirth").querySelector(".manualform");
+    if(f)f.classList.toggle("hidden");return;}
+  const mSave=e.target.closest("[data-manual-save]");
+  if(mSave){const f=mSave.closest(".manualform"),q=(c)=>f.querySelector(c);
+    if(q(".m-show").checked&&!q(".m-tv").checked){
+      show("err","Parents must say YES to Babies TV before the baby can show on TV. Check the TV YES box only if the parents said yes.");return;}
+    const okAdd=await runAction("staff-birth-manual",{
+      parentName:q(".m-parent").value.trim(),babyName:q(".m-baby").value.trim(),
+      kind:q(".m-kind").value,birthDate:q(".m-date").value,
+      cell:q(".m-cell").value.replace(/\D/g,""),
+      tvPermission:q(".m-tv").checked,whatsappPermission:q(".m-wa").checked,
+      showNow:q(".m-show").checked},mSave);
+    if(okAdd){f.querySelectorAll("input").forEach(i=>{
+      if(i.type==="checkbox")i.checked=i.classList.contains("m-show");else i.value="";});
+      f.classList.add("hidden");}
+    return;}
+  const giftDl=e.target.closest("[data-gift-download]");
+  if(giftDl){const o=DATA.orders.find(v=>String(v.id)===giftDl.dataset.giftDownload);
+    if(o)downloadGiftImage(o,giftDl);return;}
+  const giftImg=e.target.closest("[data-gift-image]");
+  if(giftImg){const o=DATA.orders.find(v=>String(v.id)===giftImg.dataset.giftImage);
+    if(o)copyGiftImage(o,giftImg);return;}
+  const copy=e.target.closest("[data-copy]");
+  if(copy){
+    e.preventDefault();
+    const y=window.scrollY;
+    try{await navigator.clipboard.writeText(copy.dataset.copy);
+      const old=copy.textContent;copy.textContent="Copied ✓";
+      setTimeout(()=>{copy.textContent=old;},2000);}
+    catch(err){prompt("Copy this:",copy.dataset.copy);}
+    if(window.scrollY!==y)window.scrollTo(0,y);
+    return;
+  }
+  const apptRem=e.target.closest("[data-appt-reminder]");
+  if(apptRem){
+    apptRem.disabled=true;apptRem.textContent="Working… please wait";
+    try{const d=await apptApi("staff-mark-reminder-sent",{id:apptRem.dataset.apptReminder});
+      show("ok",d.message||"Reminder marked sent ✓");await loadAll();}
+    catch(err){show("err",err.message);apptRem.disabled=false;
+      apptRem.textContent="Mark reminder sent ✓";
+      if(/expired|Log in/i.test(err.message))logout(true);}
+    return;
+  }
+  const rej=e.target.closest("[data-reject]");
+  if(rej){
+    const reason=prompt("Reject reason? (duplicate / not a customer / fake / other)","duplicate");
+    if(reason===null)return;
+    runAction("staff-birth-reject",{code:rej.dataset.reject,reason},rej);return;
+  }
+  const close=e.target.closest("[data-close]");
+  if(close){
+    // Two-tap confirm, same as staff.html Close Now.
+    if(!close.dataset.armed){
+      close.dataset.armed="1";
+      close.textContent="Tap again to close and deposit "+close.dataset.collected+
+        " into "+close.dataset.name+"'s account";
+      setTimeout(()=>{delete close.dataset.armed;
+        close.textContent="Close — deposit "+close.dataset.collected;},15000);
+      return;
+    }
+    delete close.dataset.armed;
+    runAction("staff-group-close",{groupId:close.dataset.close},close);return;
+  }
+  const pmA=e.target.closest("[data-pm-approve]");
+  if(pmA){if(pmA.dataset.confirm&&!confirm(pmA.dataset.confirm))return;
+    runAction("staff-price-match-approve",{requestId:pmA.dataset.pmApprove},pmA);return;}
+  const pmD=e.target.closest("[data-pm-decline]");
+  if(pmD){const card=pmD.closest(".card");
+    const sel=card?card.querySelector("select[id^='pmReason-']"):null;
+    if(!sel||!sel.value){show("err","Pick 1 of the 12 decline reasons first.");return;}
+    if(!confirm("Decline with reason: "+sel.options[sel.selectedIndex].text+"? Customer gets this reason by email."))return;
+    const note=card?card.querySelector("input[id^='pmNote-']"):null;
+    runAction("staff-price-match-decline",{requestId:pmD.dataset.pmDecline,
+      reasonIndex:Number(sel.value),declineNote:(note||{}).value||""},pmD);return;}
+  const b=e.target.closest("[data-act]");
+  if(!b)return;
+  if(b.dataset.confirm&&!confirm(b.dataset.confirm))return;
+  const body={};
+  if(b.dataset.id)body.orderId=b.dataset.id;
+  if(b.dataset.cid)body.contributionId=b.dataset.cid;
+  if(b.dataset.gid)body.groupId=b.dataset.gid;
+  if(b.dataset.code)body.code=b.dataset.code;
+  if(b.dataset.tvstatus)body.tvStatus=b.dataset.tvstatus;
+  if(b.dataset.channel)body.channel=b.dataset.channel;
+  if(b.dataset.target)body.target=b.dataset.target;
+  if(b.dataset.pmid)body.requestId=b.dataset.pmid;
+  if(b.dataset.act==="staff-cancel-order"){
+    const entered=prompt("Enter code to cancel this gift ("+(b.dataset.giftcode||"gift")+").\n\n"+
+      "Type CANCEL to cancel it.\n"+
+      "It will be cancelled and archived. No money will be added and NO refund will be sent.\n"+
+      "Only cancel if payment was not received.");
+    if(entered===null)return;
+    if(entered.trim().toUpperCase()!=="CANCEL"){
+      show("err","Wrong code. Gift was NOT cancelled. Type CANCEL exactly.");return;}
+    body.confirmCode="CANCEL";
+  }
+  if(b.dataset.target==="parents"){
+    body.staffConfirmedParents=true;
+    if(!b.dataset.cell){
+      const pc=prompt("Parents cell number (10 digits) — from your call with the parents:");
+      if(pc===null)return;
+      body.parentsCell=pc.replace(/\D/g,"");
+    }
+  }
+  runAction(b.dataset.act,body,b);
+});
+/* ---------- balance + search ---------- */
+$("balBtn").onclick=async()=>{
+  const cell=$("balCell").value.replace(/\D/g,"").replace(/^1(?=\d{10}$)/,"");
+  const last=$("balLast").value.trim();
+  if(cell&&cell.length!==10){show("err","Cell number must be 10 digits, or leave it blank and use last name.");return;}
+  if(!cell&&last.length<2){show("err","Enter a last name or a phone number — either one is enough.");return;}
+  $("balBtn").disabled=true;$("balBtn").textContent="Checking…";
+  try{const d=await api("staff-balance-lookup",{cell,lastName:last});
+    const rows=d.matches||[];
+    $("balRes").innerHTML=rows.length?rows.map(m=>{
+      const owed=m.status==="owed";
+      return '<div class="card"><div class="row1"><span class="name">'+esc(m.displayName)+
+        '</span><span class="amt">'+esc(owed?m.owed:m.balance)+'</span></div>'+
+        '<div class="meta">'+(owed?"Owes the store":"Gift balance in account")+
+        (m.phoneLast4?" · cell …"+esc(m.phoneLast4):"")+
+        (m.accountCount>1?" · "+m.accountCount+" accounts combined":"")+
+        '</div><span class="badge '+(owed?"b-wait":"b-ok")+'">'+(owed?"OWES":"BALANCE ✓")+"</span></div>";
+    }).join(""):empty("No matches.");
+  }catch(e){show("err",e.message);
+    if(/expired|Log in/i.test(e.message))logout(true);}
+  finally{$("balBtn").disabled=false;$("balBtn").textContent="Check";}
+};
+["balCell","balLast"].forEach(id=>$(id).addEventListener("keydown",
+  e=>{if(e.key==="Enter"){e.preventDefault();$("balBtn").click();}}));
+$("searchBtn").onclick=async()=>{
+  const q=$("q").value.trim();
+  $("searchList").innerHTML=empty("Searching…");
+  try{
+    const d=await api("staff-search",{query:q,status:"",showArchived:showArchivedOrders});
+    const ql=q.toLowerCase();
+    const groups=DATA.groups.filter(g=>!q||
+      (g.recipientName+" "+g.title+" "+g.code+" "+g.recipientPhone).toLowerCase().includes(ql));
+    const births=DATA.births.filter(r=>!q||
+      (r.parentName+" "+r.babyName+" "+r.code+" "+(r.cell||"")).toLowerCase().includes(ql));
+    const html=[...(d.orders||[]).map(orderCard),...groups.map(groupCard),...births.map(birthCard)];
+    $("searchList").innerHTML=html.length?html.join(""):empty("Nothing found.");
+  }catch(e){show("err",e.message);$("searchList").innerHTML="";
+    if(/expired|Log in/i.test(e.message))logout(true);}
+};
+$("q").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("searchBtn").click();}});
+/* ---------- start ---------- */
+if(DEMO){
+  $("testbar").textContent="DEMO — MOCK DATA, NOTHING SAVED";
+  $("testbar").classList.remove("hidden");
+  enter({staffToken:"demo",employeeName:"Mike",role:"admin",
+    expiresAt:new Date(Date.now()+6*3600e3).toISOString()});
+}else{
+  try{const s=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
+    if(s&&s.staffToken&&new Date(s.expiresAt).getTime()>Date.now())enter(s);
+    else clearSession();
+  }catch(e){}
 }
 </script></body></html>
