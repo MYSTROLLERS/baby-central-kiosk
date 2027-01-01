@@ -341,7 +341,7 @@ document.addEventListener('visibilitychange', function(){
   var IDLE_MS=180000, child=null, childOpenedAt=0, deadline=0, tick=null, worker=null;
   var HOME_URL=location.origin+location.pathname;
   var badge=document.createElement('div');
-  badge.textContent='home-fix v3';
+  badge.textContent='home-fix v4';
   badge.style.cssText='position:fixed;right:8px;bottom:6px;z-index:99997;font:600 13px system-ui,sans-serif;color:rgba(23,50,58,.55);pointer-events:none';
   document.body.appendChild(badge);
   var note=document.createElement('div');
@@ -378,7 +378,7 @@ document.addEventListener('visibilitychange', function(){
   function openChild(url){
     var childName='bc-kiosk-ext-'+Date.now();
     child=window.open(url,childName);
-    childOpenedAt=Date.now(); deadline=0; /* v3 Jan 1 2027: true idle handled by kiosk-idle.js on destination (?kiosk=juna), not fixed 3-min-from-tap */
+    childOpenedAt=Date.now(); deadline=Date.now()+IDLE_MS; /* v4 Jan 1 2027: parent backstop restored (v3 trusted destination loader; www brand pages did not return). kiosk-idle.js heartbeats real activity via postMessage to push this deadline; no heartbeat = return 180s after tap/last activity. */
     note.style.display='flex'; startTimers();
     if(child){ try{child.focus();}catch(e){} }
     else {
@@ -390,6 +390,7 @@ document.addEventListener('visibilitychange', function(){
     }
   }
   note.querySelector('#bc-child-home').addEventListener('click',returnHome);
+  window.addEventListener('message',function(e){ if(child && e.data && e.data.bcKiosk==='activity') deadline=Date.now()+IDLE_MS; });
   document.addEventListener('click',function(e){
     var a=e.target&&e.target.closest?e.target.closest('a[href]'):null; if(!a) return;
     var url; try{url=new URL(a.href);}catch(err){return;}
