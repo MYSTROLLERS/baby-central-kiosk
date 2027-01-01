@@ -341,7 +341,7 @@ document.addEventListener('visibilitychange', function(){
   var IDLE_MS=180000, child=null, childOpenedAt=0, deadline=0, tick=null, worker=null;
   var HOME_URL=location.origin+location.pathname;
   var badge=document.createElement('div');
-  badge.textContent='home-fix v2';
+  badge.textContent='home-fix v3';
   badge.style.cssText='position:fixed;right:8px;bottom:6px;z-index:99997;font:600 13px system-ui,sans-serif;color:rgba(23,50,58,.55);pointer-events:none';
   document.body.appendChild(badge);
   var note=document.createElement('div');
@@ -378,7 +378,7 @@ document.addEventListener('visibilitychange', function(){
   function openChild(url){
     var childName='bc-kiosk-ext-'+Date.now();
     child=window.open(url,childName);
-    childOpenedAt=Date.now(); deadline=childOpenedAt+IDLE_MS;
+    childOpenedAt=Date.now(); deadline=0; /* v3 Jan 1 2027: true idle handled by kiosk-idle.js on destination (?kiosk=juna), not fixed 3-min-from-tap */
     note.style.display='flex'; startTimers();
     if(child){ try{child.focus();}catch(e){} }
     else {
@@ -395,7 +395,7 @@ document.addEventListener('visibilitychange', function(){
     var url; try{url=new URL(a.href);}catch(err){return;}
     if(url.protocol!=='http:'&&url.protocol!=='https:') return;
     if(url.origin===location.origin) return;
-    e.preventDefault(); e.stopPropagation(); openChild(url.href);
+    if(/(^|\.)mystrollers\.com$/.test(url.hostname))url.searchParams.set('kiosk','juna'); e.preventDefault(); e.stopPropagation(); openChild(url.href);
   },true);
   ['visibilitychange','focus','pageshow'].forEach(function(ev){
     document.addEventListener(ev,function(){
