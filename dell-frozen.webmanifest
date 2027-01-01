@@ -1,9 +1,9 @@
 {
-  "name": "Baby Central \u2014 Shop by Brand",
-  "short_name": "Baby Central",
+  "name": "Baby Central Dell \u2014 Shop by Brand",
+  "short_name": "Baby Central Dell",
   "description": "Baby Central Dell screen: Shop by Brand display only.",
-  "start_url": "dell-frozen.html",
-  "scope": "./",
+  "start_url": "./dell-frozen.html",
+  "scope": "./dell-frozen.html",
   "display": "fullscreen",
   "orientation": "any",
   "theme_color": "#0b5e6b",
@@ -27,5 +27,6 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "id": "./dell-frozen.html"
 }
